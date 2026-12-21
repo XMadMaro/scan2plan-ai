@@ -1,0 +1,924 @@
+/**
+ * TypeScript DTO contracts matching Scan2Plan AI FastAPI backend 1:1
+ * (`src/scan2plan/models.py`, `scene.py`, `edit_operations.py`, `edit_history.py`, `workspace.py`, `api.py`).
+ *
+ * Coordinate contract:
+ * - Model space (`*_m`): right-handed local Cartesian meters (X right, Y up).
+ * - Scene SVG space (`*_svg`): SVG viewport coords (X right, Y down). Y inversion occurs ONCE on backend.
+ */
+
+export type MeasurementSource =
+  | "manual_measurement"
+  | "laser_measurement"
+  | "roomplan"
+  | "arkit"
+  | "arcore"
+  | "imported_pdf"
+  | "imported_dxf"
+  | "archived_document"
+  | "user_statement"
+  | "video_estimation"
+  | "ai_estimation"
+  | "calculated";
+
+export type VerificationStatus =
+  | "unknown"
+  | "estimated"
+  | "unverified"
+  | "measured"
+  | "cross_checked"
+  | "approved"
+  | "rejected";
+
+export type StructuralType = "unknown" | "partition" | "load_bearing" | "other";
+
+export type ApartmentState = "archival" | "observed" | "proposed" | "as_built";
+
+export type OpeningType = "door" | "window" | "passage";
+
+export type SwingDirection =
+  | "unknown"
+  | "inward_left"
+  | "inward_right"
+  | "outward_left"
+  | "outward_right"
+  | "sliding"
+  | "none";
+
+export type UnderlayFormat = "pdf" | "png" | "jpg" | "dxf";
+
+export type UnderlayCoordinateSpace = "image_px" | "pdf_pt" | "dxf_units";
+
+export type ValidationSeverity = "ERROR" | "WARNING" | "INFO";
+
+export type ValidationStatus = "VALID" | "VALID_WITH_WARNINGS" | "INVALID";
+
+export interface ValidationIssue {
+  code: string;
+  severity: ValidationSeverity;
+  message: string;
+  affected_element_id: string | null;
+}
+
+export interface ValidationReport {
+  project_id: string | null;
+  schema_version: string;
+  is_valid: boolean;
+  status: ValidationStatus;
+  error_count: number;
+  warning_count: number;
+  info_count: number;
+  issues: ValidationIssue[];
+}
+
+export interface ScenePoint {
+  x: number;
+  y: number;
+}
+
+export interface SceneBounds {
+  min_x: number;
+  min_y: number;
+  max_x: number;
+  max_y: number;
+}
+
+export interface SceneViewBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SceneTransformParams {
+  min_x_m: number;
+  max_y_m: number;
+  margin_x_px: number;
+  margin_y_px: number;
+  scale_px_per_meter: number;
+}
+
+export interface SceneRoom {
+  id: string;
+  data_room_id: string;
+  name: string;
+  vertex_ids: string[];
+  polygon_m: ScenePoint[];
+  polygon_svg: ScenePoint[];
+  label_point_m: ScenePoint | null;
+  label_point_svg: ScenePoint | null;
+  area_m2: number | null;
+  area_label_pl: string | null;
+  perimeter_m: number | null;
+  height_m: number | null;
+  height_source: MeasurementSource | null;
+  height_status: VerificationStatus;
+  volume_m3: number | null;
+  gross_wall_surface_m2: number | null;
+  net_wall_surface_m2: number | null;
+  warning_codes: string[];
+}
+
+export interface SceneWall {
+  id: string;
+  data_wall_id: string;
+  face_segment_ids: string[];
+  structural_type: StructuralType;
+  thickness_m: number | null;
+  measured_gap_m: number | null;
+  source: MeasurementSource;
+  status: VerificationStatus;
+  is_shared_wall: boolean;
+  polygon_m: ScenePoint[] | null;
+  polygon_svg: ScenePoint[] | null;
+  axis_start_m: ScenePoint | null;
+  axis_end_m: ScenePoint | null;
+  axis_start_svg: ScenePoint | null;
+  axis_end_svg: ScenePoint | null;
+  warning_codes: string[];
+}
+
+export interface SceneSegment {
+  id: string;
+  data_segment_id: string;
+  start_vertex_id: string;
+  end_vertex_id: string;
+  start_m: ScenePoint;
+  end_m: ScenePoint;
+  start_svg: ScenePoint;
+  end_svg: ScenePoint;
+  length_m: number;
+  length_label_pl: string;
+  angle_deg: number;
+  structural_type: StructuralType;
+  thickness_m: number | null;
+  source: MeasurementSource | null;
+  status: VerificationStatus;
+  room_ids: string[];
+  wall_id: string | null;
+  warning_codes: string[];
+}
+
+export interface SceneOpening {
+  id: string;
+  opening_type: OpeningType;
+  data_opening_id: string;
+  data_door_id: string | null;
+  data_window_id: string | null;
+  segment_id: string;
+  wall_id: string | null;
+  reference_vertex_id: string;
+  distance_from_ref_m: number;
+  width_m: number;
+  height_m: number | null;
+  sill_height_m: number | null;
+  swing_direction: SwingDirection;
+  source: MeasurementSource;
+  status: VerificationStatus;
+  start_m: ScenePoint | null;
+  end_m: ScenePoint | null;
+  start_svg: ScenePoint | null;
+  end_svg: ScenePoint | null;
+  opposite_start_svg: ScenePoint | null;
+  opposite_end_svg: ScenePoint | null;
+  cutout_polygon_svg: ScenePoint[] | null;
+  door_hinge_svg: ScenePoint | null;
+  door_latch_svg: ScenePoint | null;
+  door_leaf_tip_svg: ScenePoint | null;
+  door_arc_path_svg: string | null;
+  warning_codes: string[];
+}
+
+export interface SceneVertex {
+  id: string;
+  data_vertex_id: string;
+  x_m: number;
+  y_m: number;
+  x_svg: number;
+  y_svg: number;
+  source: MeasurementSource;
+  status: VerificationStatus;
+  uncertainty_m: number | null;
+  connected_segment_ids: string[];
+  warning_codes: string[];
+}
+
+export interface SceneDimension {
+  segment_id: string;
+  start_svg: ScenePoint;
+  end_svg: ScenePoint;
+  ext_start_a_svg: ScenePoint | null;
+  ext_start_b_svg: ScenePoint | null;
+  ext_end_a_svg: ScenePoint | null;
+  ext_end_b_svg: ScenePoint | null;
+  draw_extension_lines: boolean;
+  label_x_svg: number;
+  label_y_svg: number;
+  label_angle_deg: number;
+  length_m: number;
+  label_text_pl: string;
+}
+
+export interface SceneControlCheck {
+  measurement_id: string;
+  start_svg: ScenePoint;
+  end_svg: ScenePoint;
+  discrepancy_m: number;
+  within_tolerance: boolean;
+  label_text_pl: string;
+}
+
+export interface SceneDxfSegment {
+  layer: string;
+  start_svg: ScenePoint;
+  end_svg: ScenePoint;
+}
+
+export interface SceneUnderlay {
+  id: string;
+  source_format: UnderlayFormat;
+  source_path: string;
+  render_image_path: string | null;
+  coordinate_space: UnderlayCoordinateSpace;
+  width_units: number;
+  height_units: number;
+  calibrated: boolean;
+  calibration_status: VerificationStatus | null;
+  anisotropy_suspected: boolean;
+  svg_matrix: [number, number, number, number, number, number] | null;
+  dxf_segments_svg: SceneDxfSegment[];
+  calibration_ref_a_svg: ScenePoint | null;
+  calibration_ref_b_svg: ScenePoint | null;
+  control_checks: SceneControlCheck[];
+  archival_notice: string;
+}
+
+export interface RoomMetrics {
+  room_id: string;
+  room_name: string;
+  area_m2: number;
+  perimeter_m: number;
+  height_m: number | null;
+  volume_m3: number | null;
+  gross_wall_surface_m2: number | null;
+  openings_area_m2: number | null;
+  net_wall_surface_m2: number | null;
+  opening_count: number;
+  segment_lengths_m: Record<string, number>;
+  vertex_count: number;
+}
+
+export interface WallMetrics {
+  wall_id: string;
+  face_segment_ids: string[];
+  structural_type: StructuralType;
+  declared_thickness_m: number | null;
+  measured_gap_m: number | null;
+  min_gap_m: number | null;
+  max_gap_m: number | null;
+  axis_length_m: number | null;
+  footprint_area_m2: number | null;
+  is_shared_wall: boolean;
+}
+
+export interface ApartmentMetrics {
+  project_id: string;
+  schema_version: string;
+  room_count: number;
+  wall_count: number;
+  opening_count: number;
+  total_geometric_floor_area_m2: number;
+  total_volume_m3: number | null;
+  total_gross_wall_surface_m2: number | null;
+  total_openings_area_m2: number | null;
+  total_net_wall_surface_m2: number | null;
+  rooms: RoomMetrics[];
+  walls: WallMetrics[];
+}
+
+export interface SceneDTO {
+  project_id: string;
+  project_name: string;
+  schema_version: string;
+  state: ApartmentState;
+  revision: number;
+  coordinate_system: "svg_y_down";
+  units_model: "m";
+  scale_px_per_meter: number;
+  bounds_m: SceneBounds;
+  viewbox: SceneViewBox;
+  transform: SceneTransformParams;
+  draft_notice: string;
+  rooms: SceneRoom[];
+  walls: SceneWall[];
+  segments: SceneSegment[];
+  openings: SceneOpening[];
+  vertices: SceneVertex[];
+  dimensions: SceneDimension[];
+  underlay: SceneUnderlay | null;
+  metrics: ApartmentMetrics | null;
+  validation: ValidationReport;
+  warnings_by_element: Record<string, ValidationIssue[]>;
+}
+
+export interface ProjectSummary {
+  relative_path: string;
+  filename: string;
+  project_id: string;
+  name: string;
+  schema_version: string;
+  state: string;
+  room_count: number;
+  has_underlay: boolean;
+  is_valid_apartment: boolean;
+  size_bytes: number;
+  modified_at_utc: string;
+  sha256: string;
+}
+
+export interface HistoryEntry {
+  entry_id: string;
+  revision: number;
+  operation_type: string;
+  summary_pl: string;
+  timestamp_utc: string;
+  affected_element_ids: string[];
+}
+
+export interface SessionStateSummary {
+  current_revision: number;
+  can_undo: boolean;
+  can_redo: boolean;
+  undo_count: number;
+  redo_count: number;
+  is_dirty: boolean;
+  max_history: number;
+}
+
+export interface HealthResponse {
+  status: "ok";
+  mode: "local_offline";
+  workspace_name: string;
+  version: string;
+  session_count: number;
+}
+
+export interface ProjectListResponse {
+  projects: ProjectSummary[];
+}
+
+export interface SessionResponse {
+  session_id: string;
+  relative_path: string;
+  disk_sha256: string;
+  external_change_detected: boolean;
+  apartment: Record<string, unknown>;
+  scene: SceneDTO;
+  metrics: ApartmentMetrics | null;
+  validation: ValidationReport;
+  summary: SessionStateSummary;
+  history: HistoryEntry[];
+  redo_history: HistoryEntry[];
+}
+
+// ---------------------------------------------------------------------------
+// 11 Typed Edit Operations (discriminated union on `operation`)
+// ---------------------------------------------------------------------------
+
+export interface MoveVertexOperation {
+  operation: "move_vertex";
+  vertex_id: string;
+  new_x: number;
+  new_y: number;
+  expected_revision?: number;
+  source?: MeasurementSource;
+  status?: VerificationStatus;
+  uncertainty_m?: number;
+  clear_uncertainty?: boolean;
+}
+
+export interface ResizeSegmentOperation {
+  operation: "resize_segment";
+  segment_id: string;
+  anchor_vertex_id: string;
+  new_length_m: number;
+  expected_revision?: number;
+  source?: MeasurementSource;
+  status?: VerificationStatus;
+  uncertainty_m?: number;
+}
+
+export interface MoveCoupledWallEndOperation {
+  operation: "move_coupled_wall_end";
+  wall_id: string;
+  primary_segment_id: string;
+  anchor_vertex_id: string;
+  new_length_m: number;
+  expected_revision?: number;
+  source?: MeasurementSource;
+  status?: VerificationStatus;
+}
+
+export interface TranslateWallRigidOperation {
+  operation: "translate_wall_rigid";
+  wall_id: string;
+  dx_m?: number;
+  dy_m?: number;
+  normal_offset_m?: number;
+  expected_revision?: number;
+  source?: MeasurementSource;
+  status?: VerificationStatus;
+}
+
+export interface UpdateRoomOperation {
+  operation: "update_room";
+  room_id: string;
+  name?: string;
+  height_m?: number;
+  clear_height?: boolean;
+  height_source?: MeasurementSource;
+  height_status?: VerificationStatus;
+  height_uncertainty_m?: number;
+  clear_height_uncertainty?: boolean;
+  expected_revision?: number;
+}
+
+export interface UpdateSegmentOperation {
+  operation: "update_segment";
+  segment_id: string;
+  structural_type?: StructuralType;
+  thickness_m?: number;
+  clear_thickness?: boolean;
+  source?: MeasurementSource;
+  status?: VerificationStatus;
+  uncertainty_m?: number;
+  clear_uncertainty?: boolean;
+  expected_revision?: number;
+}
+
+export interface UpdateWallOperation {
+  operation: "update_wall";
+  wall_id: string;
+  structural_type?: StructuralType;
+  thickness_m?: number;
+  clear_thickness?: boolean;
+  source?: MeasurementSource;
+  status?: VerificationStatus;
+  uncertainty_m?: number;
+  clear_uncertainty?: boolean;
+  expected_revision?: number;
+}
+
+export interface AddOpeningOperation {
+  operation: "add_opening";
+  opening_id: string;
+  opening_type: OpeningType;
+  segment_id: string;
+  reference_vertex_id: string;
+  distance_from_ref_m: number;
+  width_m: number;
+  height_m?: number;
+  sill_height_m?: number;
+  swing_direction?: SwingDirection;
+  wall_id?: string;
+  connects_room_ids?: string[];
+  source?: MeasurementSource;
+  status?: VerificationStatus;
+  uncertainty_m?: number;
+  expected_revision?: number;
+}
+
+export interface UpdateOpeningOperation {
+  operation: "update_opening";
+  opening_id: string;
+  opening_type?: OpeningType;
+  segment_id?: string;
+  reference_vertex_id?: string;
+  distance_from_ref_m?: number;
+  width_m?: number;
+  height_m?: number;
+  clear_height?: boolean;
+  sill_height_m?: number;
+  clear_sill_height?: boolean;
+  swing_direction?: SwingDirection;
+  wall_id?: string;
+  clear_wall_id?: boolean;
+  connects_room_ids?: string[];
+  source?: MeasurementSource;
+  status?: VerificationStatus;
+  uncertainty_m?: number;
+  clear_uncertainty?: boolean;
+  expected_revision?: number;
+}
+
+export interface DeleteOpeningOperation {
+  operation: "delete_opening";
+  opening_id: string;
+  expected_revision?: number;
+}
+
+export interface SetVerificationStatusOperation {
+  operation: "set_verification_status";
+  target_kind: "vertex" | "segment" | "wall" | "opening" | "room_height";
+  target_id: string;
+  new_status: VerificationStatus;
+  reason?: string;
+  expected_revision?: number;
+}
+
+export type EditOperation =
+  | MoveVertexOperation
+  | ResizeSegmentOperation
+  | MoveCoupledWallEndOperation
+  | TranslateWallRigidOperation
+  | UpdateRoomOperation
+  | UpdateSegmentOperation
+  | UpdateWallOperation
+  | AddOpeningOperation
+  | UpdateOpeningOperation
+  | DeleteOpeningOperation
+  | SetVerificationStatusOperation;
+
+export interface VertexDelta {
+  vertex_id: string;
+  old_x: number;
+  old_y: number;
+  new_x: number;
+  new_y: number;
+  dx_m: number;
+  dy_m: number;
+  displacement_m: number;
+  coordinate_origin: "user_input" | "calculated";
+}
+
+export interface SegmentDelta {
+  segment_id: string;
+  old_length_m: number;
+  new_length_m: number;
+  delta_length_m: number;
+  old_angle_deg: number;
+  new_angle_deg: number;
+  delta_angle_deg: number;
+}
+
+export interface RoomMetricsDelta {
+  room_id: string;
+  room_name: string;
+  old_area_m2: number | null;
+  new_area_m2: number | null;
+  delta_area_m2: number | null;
+  old_perimeter_m: number | null;
+  new_perimeter_m: number | null;
+  delta_perimeter_m: number | null;
+  old_volume_m3: number | null;
+  new_volume_m3: number | null;
+  delta_volume_m3: number | null;
+  old_gross_wall_surface_m2: number | null;
+  new_gross_wall_surface_m2: number | null;
+  delta_gross_wall_surface_m2: number | null;
+  old_net_wall_surface_m2: number | null;
+  new_net_wall_surface_m2: number | null;
+  delta_net_wall_surface_m2: number | null;
+}
+
+export interface OpeningImpact {
+  opening_id: string;
+  segment_id: string;
+  change_kind: "added" | "updated" | "deleted" | "shifted" | "invalidated";
+  valid_after: boolean;
+  message_pl: string;
+}
+
+export interface ApprovedViolation {
+  element_kind: "vertex" | "segment" | "wall" | "opening" | "room_height";
+  element_id: string;
+  indirect: boolean;
+  message_pl: string;
+}
+
+export interface EditConflict {
+  code: string;
+  affected_element_id: string | null;
+  message_pl: string;
+}
+
+export interface EditImpactPreview {
+  preview_id: string;
+  base_revision: number;
+  operation_type: string;
+  operation_summary_pl: string;
+  stale_revision: boolean;
+  changed_element_ids: string[];
+  moved_vertices: VertexDelta[];
+  segment_deltas: SegmentDelta[];
+  room_deltas: RoomMetricsDelta[];
+  opening_impacts: OpeningImpact[];
+  conflicts: EditConflict[];
+  approved_violations: ApprovedViolation[];
+  safety_warnings: string[];
+  validation: ValidationReport;
+  can_apply: boolean;
+  blocking_reasons_pl: string[];
+  proposed_scene: SceneDTO | null;
+}
+
+export interface EditApplyResult {
+  apartment: Record<string, unknown>;
+  previous_revision: number;
+  new_revision: number;
+  preview: EditImpactPreview;
+  scene: SceneDTO;
+}
+
+export interface ApplyResponse {
+  result: EditApplyResult;
+  summary: SessionStateSummary;
+  history: HistoryEntry[];
+  redo_history: HistoryEntry[];
+  external_change_detected: boolean;
+}
+
+export interface HistoryTransitionResult {
+  apartment: Record<string, unknown>;
+  previous_revision: number;
+  new_revision: number;
+  action: "undo" | "redo";
+  entry: HistoryEntry;
+  is_dirty: boolean;
+  scene: SceneDTO;
+}
+
+export interface HistoryTransitionResponse {
+  transition: HistoryTransitionResult;
+  summary: SessionStateSummary;
+  history: HistoryEntry[];
+  redo_history: HistoryEntry[];
+  external_change_detected: boolean;
+}
+
+export interface SaveResponse {
+  session_id: string;
+  relative_path: string;
+  sha256: string;
+  revision: number;
+  is_dirty: boolean;
+  external_change_detected: boolean;
+}
+
+export interface ApiErrorEnvelope {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+}
+
+export type SelectedEntity =
+  | { kind: "room"; id: string }
+  | { kind: "wall"; id: string }
+  | { kind: "segment"; id: string }
+  | { kind: "vertex"; id: string }
+  | { kind: "opening"; id: string };
+
+export interface LayerVisibility {
+  rooms: boolean;
+  walls: boolean;
+  wallAxes: boolean;
+  segments: boolean;
+  openings: boolean;
+  dimensions: boolean;
+  labels: boolean;
+  vertices: boolean;
+  grid: boolean;
+  underlay: boolean;
+  calibration: boolean;
+  underlayOpacity: number;
+}
+
+// ---------------------------------------------------------------------------
+// TASK 004D – Draft Creation, Underlay Import, Calibration & Tracing DTOs
+// ---------------------------------------------------------------------------
+
+export interface PointUV {
+  u: number;
+  v: number;
+}
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface ControlMeasurement {
+  id: string;
+  label?: string | null;
+  point_a: PointUV;
+  point_b: PointUV;
+  expected_distance_m: number;
+  source?: MeasurementSource;
+  status?: VerificationStatus;
+}
+
+export interface ControlCheckResult {
+  measurement_id: string;
+  label: string | null;
+  point_a: PointUV;
+  point_b: PointUV;
+  expected_distance_m: number;
+  calibrated_distance_m: number;
+  discrepancy_m: number;
+  signed_discrepancy_m: number;
+  discrepancy_pct: number;
+  within_tolerance: boolean;
+  direction_angle_deg: number;
+}
+
+export interface UnderlayCalibration {
+  coordinate_space: UnderlayCoordinateSpace;
+  reference_point_a: PointUV;
+  reference_point_b: PointUV;
+  known_distance_m: number;
+  known_distance_source: MeasurementSource;
+  known_distance_status: VerificationStatus;
+  meters_per_unit: number;
+  rotation_deg: number;
+  origin_underlay: PointUV;
+  origin_model_m: Point2D;
+  y_axis_inverted: boolean;
+  tolerance_m: number;
+  declared_scale_denom: number | null;
+  anisotropy_suspected: boolean;
+  anisotropy_ratio: number | null;
+  max_discrepancy_m: number | null;
+  control_checks: ControlCheckResult[];
+  status: VerificationStatus;
+}
+
+export interface UnderlayReference {
+  id: string;
+  source_path: string;
+  source_format: UnderlayFormat;
+  source_sha256: string;
+  coordinate_space: UnderlayCoordinateSpace;
+  width_units: number;
+  height_units: number;
+  render_image_path: string | null;
+  pdf_page: number | null;
+  pdf_page_count: number | null;
+  pdf_page_width_pt: number | null;
+  pdf_page_height_pt: number | null;
+  pdf_dpi: number | null;
+  dxf_units_code: number | null;
+  dxf_declared_units: string | null;
+  dxf_layer_filter: string | null;
+  dxf_layers: string[];
+  dxf_unsupported_entity_counts: Record<string, number>;
+  calibration: UnderlayCalibration | null;
+  notes: string[];
+}
+
+export interface UnderlayFileSummary {
+  relative_path: string;
+  filename: string;
+  extension: string;
+  size_bytes: number;
+  modified_at_utc: string;
+}
+
+export interface UnderlayListResponse {
+  underlays: UnderlayFileSummary[];
+}
+
+export interface DxfSegmentPreviewDTO {
+  layer: string;
+  start: PointUV;
+  end: PointUV;
+  entity_type: string;
+}
+
+export interface ImportUnderlayRequest {
+  relative_path?: string;
+  filename?: string;
+  data_base64?: string;
+  underlay_id?: string;
+  pdf_page?: number;
+  pdf_dpi?: number;
+  declared_scale?: number | null;
+  dxf_units?: string | null;
+  dxf_layer?: string | null;
+}
+
+export interface ImportUnderlayResponse {
+  underlay: UnderlayReference;
+  preview_image_path: string | null;
+  dxf_segments: DxfSegmentPreviewDTO[];
+  dxf_segment_count: number;
+  dxf_segments_truncated: boolean;
+}
+
+export interface CalibrateUnderlayRequest {
+  underlay: UnderlayReference;
+  point_a: PointUV;
+  point_b: PointUV;
+  known_distance_m: number;
+  known_distance_source?: MeasurementSource;
+  known_distance_status?: VerificationStatus;
+  align_horizontal?: boolean;
+  rotation_deg?: number;
+  tolerance_m?: number;
+  control_measurements?: ControlMeasurement[];
+}
+
+export interface CalibrateUnderlayResponse {
+  underlay: UnderlayReference;
+}
+
+export interface DiagonalMeasurement {
+  from_vertex_index: number;
+  to_vertex_index: number;
+  length_m: number;
+}
+
+export interface RoomMeasurementInput {
+  project_id: string;
+  apartment_name: string;
+  room_id: string;
+  room_name: string;
+  side_lengths_m: number[];
+  diagonals: DiagonalMeasurement[];
+  triangle_orientations?: number[] | null;
+  height_m: number | null;
+  source: MeasurementSource;
+  check_tolerance_m: number;
+}
+
+export interface TriangulationResult {
+  coordinates: Point2D[];
+  check_discrepancies_m: Record<string, number>;
+  max_discrepancy_m: number;
+  within_tolerance: boolean;
+  interior_angles_deg: number[];
+  triangle_orientations: number[];
+  alternative_valid_solutions: number;
+  convexity_unverified: boolean;
+}
+
+export interface DraftRectRoomRequest {
+  project_id: string;
+  apartment_name: string;
+  room_id: string;
+  room_name: string;
+  width_m: number;
+  length_m: number;
+  height_m: number | null;
+  source: MeasurementSource;
+  status: VerificationStatus;
+  state: ApartmentState;
+}
+
+export interface DraftIrregularRoomRequest {
+  project_id: string;
+  apartment_name: string;
+  room_id: string;
+  room_name: string;
+  vertices: Point2D[];
+  height_m: number | null;
+  source: MeasurementSource;
+  status: VerificationStatus;
+  state: ApartmentState;
+}
+
+export interface VectorizationInput {
+  project_id: string;
+  name: string;
+  state: ApartmentState;
+  underlay: UnderlayReference;
+  vertices: Array<{ id: string; u: number; v: number }>;
+  boundary_segments: Array<{
+    id: string;
+    start_vertex_id: string;
+    end_vertex_id: string;
+    structural_type?: StructuralType;
+    thickness_m?: number | null;
+  }>;
+  rooms: Array<{
+    id: string;
+    name: string;
+    vertex_ids: string[];
+    height_m?: number | null;
+    height_source?: MeasurementSource | null;
+    height_status?: VerificationStatus;
+  }>;
+}
+
+export interface DraftApartmentPreviewResponse {
+  apartment: Record<string, unknown>;
+  metrics: ApartmentMetrics | null;
+  validation: ValidationReport;
+  triangulation: TriangulationResult | null;
+}
+
+export interface CreateProjectResponse {
+  project: ProjectSummary;
+  session: SessionResponse | null;
+}

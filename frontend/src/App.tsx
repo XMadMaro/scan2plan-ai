@@ -1,0 +1,780 @@
+import { AlertCircle, CheckCircle2, FilePlus2, FolderOpen, X } from "lucide-react";
+import * as React from "react";
+import { BottomDock, type BottomTabId } from "@/components/BottomDock";
+import {
+  ExportDialog,
+  ExternalConflictDialog,
+  SaveAsDialog,
+  UnsavedChangesDialog,
+} from "@/components/Dialogs";
+import { LeftSidebar } from "@/components/LeftSidebar";
+import { NewProjectWizard } from "@/components/NewProjectWizard";
+import { PropertiesPanel } from "@/components/PropertiesPanel";
+import { StatusBar } from "@/components/StatusBar";
+import { TopBar } from "@/components/TopBar";
+import { ViewportSvg } from "@/components/ViewportSvg";
+import { Button } from "@/components/ui/button";
+import { ApiError, scan2planApi, triggerBlobDownload } from "@/lib/api";
+import type {
+  EditImpactPreview,
+  EditOperation,
+  LayerVisibility,
+  ProjectSummary,
+  SceneSegment,
+  SelectedEntity,
+  SessionResponse,
+} from "@/types/api";
+
+interface NoticeBanner {
+  kind: "error" | "success";
+  message: string;
+}
+
+const DEFAULT_LAYERS: LayerVisibility = {
+  rooms: true,
+  walls: true,
+  wallAxes: false,
+  segments: true,
+  openings: true,
+  dimensions: true,
+  labels: true,
+  vertices: true,
+  grid: true,
+  underlay: true,
+  calibration: true,
+  underlayOpacity: 0.45,
+};
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName.toLowerCase();
+  return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
+}
+
+export function App() {
+  const [backendConnected, setBackendConnected] = React.useState(false);
+  const [projects, setProjects] = React.useState<ProjectSummary[]>([]);
+  const [loadingProjects, setLoadingProjects] = React.useState(false);
+  const [session, setSession] = React.useState<SessionResponse | null>(null);
+  const [selected, setSelected] = React.useState<SelectedEntity | null>(null);
+  const [preview, setPreview] = React.useState<EditImpactPreview | null>(null);
+  const [pendingOp, setPendingOp] = React.useState<EditOperation | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [notice, setNotice] = React.useState<NoticeBanner | null>(null);
+
+  const [leftOpen, setLeftOpen] = React.useState(true);
+  const [rightOpen, setRightOpen] = React.useState(true);
+  const [bottomOpen, setBottomOpen] = React.useState(true);
+  const [bottomTab, setBottomTab] = React.useState<BottomTabId>("validation");
+  const [layers, setLayers] = React.useState<LayerVisibility>(DEFAULT_LAYERS);
+  const [fitSignal, setFitSignal] = React.useState(0);
+
+  const [pickingAnchorSegment, setPickingAnchorSegment] = React.useState<SceneSegment | null>(null);
+  const [pickedAnchorVertexId, setPickedAnchorVertexId] = React.useState<{
+    segmentId: string;
+    vertexId: string;
+    seq: number;
+  } | null>(null);
+
+  const [exportOpen, setExportOpen] = React.useState(false);
+  const [saveAsOpen, setSaveAsOpen] = React.useState(false);
+  const [conflictOpen, setConflictOpen] = React.useState(false);
+  const [wizardOpen, setWizardOpen] = React.useState(false);
+  const [pendingSwitchPath, setPendingSwitchPath] = React.useState<string | null>(null);
+
+  // Synchronous guards against double-clicks, stale cross-session responses, and leaked sessions
+  const busyRef = React.useRef(false);
+  const sessionIdRef = React.useRef<string | null>(null);
+  const openSeqRef = React.useRef(0);
+  const loadSeqRef = React.useRef(0);
+
+  React.useEffect(() => {
+    sessionIdRef.current = session?.session_id ?? null;
+  }, [session?.session_id]);
+
+  const setBusySync = React.useCallback((next: boolean) => {
+    busyRef.current = next;
+    setBusy(next);
+  }, []);
+
+  const anyDialogOpen =
+    exportOpen || saveAsOpen || conflictOpen || wizardOpen || pendingSwitchPath !== null;
+
+  const showError = React.useCallback((err: unknown) => {
+    if (err instanceof ApiError) {
+      setNotice({ kind: "error", message: `${err.message} [${err.code}]` });
+    } else if (err instanceof Error) {
+      setNotice({ kind: "error", message: err.message });
+    } else {
+      setNotice({ kind: "error", message: "Wystąpił nieoczekiwany błąd komunikacji." });
+    }
+  }, []);
+
+  const loadProjects = React.useCallback(
+    async (opts?: { silentError?: boolean }) => {
+      const seq = ++loadSeqRef.current;
+      setLoadingProjects(true);
+      try {
+        const [health, list] = await Promise.all([
+          scan2planApi.getHealth(),
+          scan2planApi.listProjects(),
+        ]);
+        if (seq !== loadSeqRef.current) return [];
+        setBackendConnected(health.status === "ok");
+        setProjects(list.projects);
+        return list.projects;
+      } catch (err) {
+        if (seq !== loadSeqRef.current) return [];
+        setBackendConnected(false);
+        if (!opts?.silentError) showError(err);
+        return [];
+      } finally {
+        if (seq === loadSeqRef.current) {
+          setLoadingProjects(false);
+        }
+      }
+    },
+    [showError],
+  );
+
+  const openProjectNow = React.useCallback(
+    async (relativePath: string, opts?: { closePreviousFirst?: boolean }): Promise<boolean> => {
+      if (busyRef.current) return false;
+      const seq = ++openSeqRef.current;
+      const prevSessionId = sessionIdRef.current;
+      setBusySync(true);
+      setNotice(null);
+      try {
+        if (opts?.closePreviousFirst && prevSessionId) {
+          await scan2planApi.closeSession(prevSessionId).catch(() => {});
+          if (sessionIdRef.current === prevSessionId) {
+            sessionIdRef.current = null;
+          }
+          setSession(null);
+          setSelected(null);
+          setPreview(null);
+          setPendingOp(null);
+          setPickingAnchorSegment(null);
+          setPickedAnchorVertexId(null);
+        }
+        const opened = await scan2planApi.openSession(relativePath);
+        if (seq !== openSeqRef.current) {
+          void scan2planApi.closeSession(opened.session_id).catch(() => {});
+          return false;
+        }
+        sessionIdRef.current = opened.session_id;
+        setSession(opened);
+        setSelected(null);
+        setPreview(null);
+        setPendingOp(null);
+        setPickingAnchorSegment(null);
+        setPickedAnchorVertexId(null);
+        setBottomTab("validation");
+        if (!opts?.closePreviousFirst && prevSessionId && prevSessionId !== opened.session_id) {
+          void scan2planApi.closeSession(prevSessionId).catch(() => {});
+        }
+        return true;
+      } catch (err) {
+        if (seq === openSeqRef.current) showError(err);
+        return false;
+      } finally {
+        if (seq === openSeqRef.current) setBusySync(false);
+      }
+    },
+    [setBusySync, showError],
+  );
+
+  // Initial load: fetch project list and open apartment_multi_room.json if present
+  const bootedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (bootedRef.current) return;
+    bootedRef.current = true;
+    void (async () => {
+      const list = await loadProjects();
+      const preferred =
+        list.find((p) => p.relative_path === "apartment_multi_room.json") ??
+        list.find((p) => p.is_valid_apartment) ??
+        list[0];
+      if (preferred) {
+        await openProjectNow(preferred.relative_path);
+      }
+    })();
+  }, [loadProjects, openProjectNow]);
+
+  // Warn before closing tab with unsaved changes
+  React.useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (session?.summary.is_dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [session?.summary.is_dirty]);
+
+  const handleRequestSelectProject = (relativePath: string) => {
+    if (busyRef.current) return;
+    if (session && session.relative_path === relativePath) return;
+    if (session?.summary.is_dirty) {
+      setPendingSwitchPath(relativePath);
+      return;
+    }
+    void openProjectNow(relativePath);
+  };
+
+  const handlePreview = React.useCallback(
+    async (op: EditOperation) => {
+      if (!session || busyRef.current) return;
+      const reqSessionId = session.session_id;
+      setBusySync(true);
+      setNotice(null);
+      try {
+        const res = await scan2planApi.previewEdit(reqSessionId, op);
+        if (sessionIdRef.current !== reqSessionId) return;
+        setPreview(res);
+        setPendingOp(op);
+        setBottomOpen(true);
+        setBottomTab("preview");
+      } catch (err) {
+        if (sessionIdRef.current === reqSessionId) showError(err);
+      } finally {
+        setBusySync(false);
+      }
+    },
+    [session, setBusySync, showError],
+  );
+
+  const handleApplyPreview = React.useCallback(async () => {
+    if (!session || !preview || !preview.can_apply || busyRef.current) return;
+    const reqSessionId = session.session_id;
+    setBusySync(true);
+    setNotice(null);
+    try {
+      const res = await scan2planApi.applyEdit(reqSessionId, {
+        preview_id: preview.preview_id,
+        operation: pendingOp ?? undefined,
+      });
+      if (sessionIdRef.current !== reqSessionId) return;
+      setSession((prev) =>
+        prev && prev.session_id === reqSessionId
+          ? {
+              ...prev,
+              apartment: res.result.apartment,
+              scene: res.result.scene,
+              metrics: res.result.scene.metrics,
+              validation: res.result.scene.validation,
+              summary: res.summary,
+              history: res.history,
+              redo_history: res.redo_history,
+              external_change_detected: res.external_change_detected,
+            }
+          : prev,
+      );
+      setPreview(null);
+      setPendingOp(null);
+      setPickingAnchorSegment(null);
+      setNotice({
+        kind: "success",
+        message: `Zatwierdzono zmianę (rewizja r${res.result.new_revision}).`,
+      });
+    } catch (err) {
+      if (sessionIdRef.current === reqSessionId) {
+        if (err instanceof ApiError && err.code === "STALE_REVISION") {
+          setPreview(null);
+          setPendingOp(null);
+        }
+        showError(err);
+      }
+    } finally {
+      setBusySync(false);
+    }
+  }, [session, preview, pendingOp, setBusySync, showError]);
+
+  const handleUndo = React.useCallback(async () => {
+    if (!session || !session.summary.can_undo || busyRef.current) return;
+    const reqSessionId = session.session_id;
+    setBusySync(true);
+    setNotice(null);
+    try {
+      const res = await scan2planApi.undo(reqSessionId);
+      if (sessionIdRef.current !== reqSessionId) return;
+      setSession((prev) =>
+        prev && prev.session_id === reqSessionId
+          ? {
+              ...prev,
+              apartment: res.transition.apartment,
+              scene: res.transition.scene,
+              metrics: res.transition.scene.metrics,
+              validation: res.transition.scene.validation,
+              summary: res.summary,
+              history: res.history,
+              redo_history: res.redo_history,
+              external_change_detected: res.external_change_detected,
+            }
+          : prev,
+      );
+      setPreview(null);
+      setPendingOp(null);
+      setPickingAnchorSegment(null);
+      setNotice({ kind: "success", message: `Cofnięto operację (rewizja r${res.transition.new_revision}).` });
+    } catch (err) {
+      if (sessionIdRef.current === reqSessionId) showError(err);
+    } finally {
+      setBusySync(false);
+    }
+  }, [session, setBusySync, showError]);
+
+  const handleRedo = React.useCallback(async () => {
+    if (!session || !session.summary.can_redo || busyRef.current) return;
+    const reqSessionId = session.session_id;
+    setBusySync(true);
+    setNotice(null);
+    try {
+      const res = await scan2planApi.redo(reqSessionId);
+      if (sessionIdRef.current !== reqSessionId) return;
+      setSession((prev) =>
+        prev && prev.session_id === reqSessionId
+          ? {
+              ...prev,
+              apartment: res.transition.apartment,
+              scene: res.transition.scene,
+              metrics: res.transition.scene.metrics,
+              validation: res.transition.scene.validation,
+              summary: res.summary,
+              history: res.history,
+              redo_history: res.redo_history,
+              external_change_detected: res.external_change_detected,
+            }
+          : prev,
+      );
+      setPreview(null);
+      setPendingOp(null);
+      setPickingAnchorSegment(null);
+      setNotice({ kind: "success", message: `Ponowiono operację (rewizja r${res.transition.new_revision}).` });
+    } catch (err) {
+      if (sessionIdRef.current === reqSessionId) showError(err);
+    } finally {
+      setBusySync(false);
+    }
+  }, [session, setBusySync, showError]);
+
+  const handleSave = React.useCallback(
+    async (forceOverwrite = false): Promise<boolean> => {
+      if (!session || busyRef.current) return false;
+      const reqSessionId = session.session_id;
+      setBusySync(true);
+      setNotice(null);
+      try {
+        const res = await scan2planApi.save(reqSessionId, forceOverwrite);
+        if (sessionIdRef.current !== reqSessionId) return false;
+        setSession((prev) =>
+          prev && prev.session_id === reqSessionId
+            ? {
+                ...prev,
+                disk_sha256: res.sha256,
+                external_change_detected: res.external_change_detected,
+                summary: { ...prev.summary, is_dirty: res.is_dirty },
+              }
+            : prev,
+        );
+        setConflictOpen(false);
+        setNotice({ kind: "success", message: `Zapisano projekt „${res.relative_path}”.` });
+        void loadProjects({ silentError: true });
+        return true;
+      } catch (err) {
+        if (sessionIdRef.current !== reqSessionId) return false;
+        if (err instanceof ApiError && err.code === "EXTERNAL_FILE_CONFLICT") {
+          setPendingSwitchPath(null);
+          setConflictOpen(true);
+        } else {
+          showError(err);
+        }
+        return false;
+      } finally {
+        setBusySync(false);
+      }
+    },
+    [session, setBusySync, showError, loadProjects],
+  );
+
+  const handleSaveAs = async (relativePath: string, overwrite: boolean) => {
+    if (!session || busyRef.current) return;
+    const reqSessionId = session.session_id;
+    setBusySync(true);
+    setNotice(null);
+    try {
+      const res = await scan2planApi.saveAs(reqSessionId, relativePath, overwrite);
+      if (sessionIdRef.current !== reqSessionId) return;
+      setSession((prev) =>
+        prev && prev.session_id === reqSessionId
+          ? {
+              ...prev,
+              relative_path: res.relative_path,
+              disk_sha256: res.sha256,
+              external_change_detected: false,
+              summary: { ...prev.summary, is_dirty: res.is_dirty },
+            }
+          : prev,
+      );
+      setSaveAsOpen(false);
+      setConflictOpen(false);
+      setNotice({ kind: "success", message: `Zapisano kopię jako „${res.relative_path}”.` });
+      void loadProjects({ silentError: true });
+    } catch (err) {
+      if (sessionIdRef.current === reqSessionId) showError(err);
+    } finally {
+      setBusySync(false);
+    }
+  };
+
+  const handleExport = async (params: {
+    format: "dxf" | "pdf" | "svg" | "json";
+    scale: 20 | 50 | 100 | null;
+    paper: "A4" | "A3";
+    include_underlay: boolean;
+  }) => {
+    if (!session || busyRef.current) return;
+    const reqSessionId = session.session_id;
+    setBusySync(true);
+    setNotice(null);
+    try {
+      const artifact = await scan2planApi.exportArtifact(reqSessionId, params);
+      if (sessionIdRef.current !== reqSessionId) return;
+      triggerBlobDownload(artifact.blob, artifact.filename);
+      setExportOpen(false);
+      setNotice({ kind: "success", message: `Wygenerowano i pobrano plik „${artifact.filename}”.` });
+    } catch (err) {
+      if (sessionIdRef.current === reqSessionId) showError(err);
+    } finally {
+      setBusySync(false);
+    }
+  };
+
+  const handleJumpToElementId = (elementId: string) => {
+    if (!session) return;
+    const s = session.scene;
+    if (s.rooms.some((x) => x.id === elementId)) {
+      setSelected({ kind: "room", id: elementId });
+    } else if (s.walls.some((x) => x.id === elementId)) {
+      setSelected({ kind: "wall", id: elementId });
+    } else if (s.segments.some((x) => x.id === elementId)) {
+      setSelected({ kind: "segment", id: elementId });
+    } else if (s.openings.some((x) => x.id === elementId)) {
+      setSelected({ kind: "opening", id: elementId });
+    } else if (s.vertices.some((x) => x.id === elementId)) {
+      setSelected({ kind: "vertex", id: elementId });
+    } else {
+      setNotice({ kind: "error", message: `Element „${elementId}” nie występuje w bieżącej scenie.` });
+      return;
+    }
+    setRightOpen(true);
+  };
+
+  // Global keyboard shortcuts (never hijack dialogs or text editing inside inputs/selects)
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (anyDialogOpen) return;
+
+      const hasMod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      if (hasMod && key === "s") {
+        e.preventDefault();
+        if (session && !busyRef.current && !isEditableElement(e.target)) {
+          void handleSave(false);
+        }
+        return;
+      }
+
+      if (isEditableElement(e.target)) return;
+
+      if (hasMod && key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        if (session?.summary.can_undo && !busyRef.current) void handleUndo();
+        return;
+      }
+      if (hasMod && ((key === "z" && e.shiftKey) || key === "y")) {
+        e.preventDefault();
+        if (session?.summary.can_redo && !busyRef.current) void handleRedo();
+        return;
+      }
+      if (key === "f" && !hasMod && !e.altKey) {
+        e.preventDefault();
+        setFitSignal((n) => n + 1);
+        return;
+      }
+      if (key === "escape") {
+        if (pickingAnchorSegment) {
+          setPickingAnchorSegment(null);
+        } else if (preview) {
+          setPreview(null);
+          setPendingOp(null);
+        } else {
+          setSelected(null);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [anyDialogOpen, session, handleSave, handleUndo, handleRedo, pickingAnchorSegment, preview]);
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100 text-slate-900">
+      <TopBar
+        session={session}
+        busy={busy}
+        leftOpen={leftOpen}
+        rightOpen={rightOpen}
+        bottomOpen={bottomOpen}
+        onToggleLeft={() => setLeftOpen((v) => !v)}
+        onToggleRight={() => setRightOpen((v) => !v)}
+        onToggleBottom={() => setBottomOpen((v) => !v)}
+        onUndo={() => void handleUndo()}
+        onRedo={() => void handleRedo()}
+        onSave={() => void handleSave(false)}
+        onOpenSaveAs={() => setSaveAsOpen(true)}
+        onOpenExport={() => setExportOpen(true)}
+        onOpenNewProject={() => setWizardOpen(true)}
+      />
+
+      {notice && (
+        <div
+          role={notice.kind === "error" ? "alert" : "status"}
+          className={
+            notice.kind === "error"
+              ? "flex items-center justify-between border-b border-red-300 bg-red-50 px-3 py-1.5 text-xs text-red-900"
+              : "flex items-center justify-between border-b border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-900"
+          }
+        >
+          <span className="flex items-center gap-1.5">
+            {notice.kind === "error" ? (
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            )}
+            {notice.message}
+          </span>
+          <button
+            type="button"
+            aria-label="Zamknij komunikat"
+            onClick={() => setNotice(null)}
+            className="rounded p-0.5 hover:bg-black/5 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {leftOpen && (
+          <LeftSidebar
+            projects={projects}
+            activeProjectPath={session?.relative_path ?? null}
+            loadingProjects={loadingProjects}
+            busy={busy}
+            onRefreshProjects={() => void loadProjects()}
+            onSelectProject={handleRequestSelectProject}
+            scene={session?.scene ?? null}
+            selected={selected}
+            onSelectEntity={(ent) => {
+              setSelected(ent);
+              setRightOpen(true);
+            }}
+            layers={layers}
+            onUpdateLayers={(patch) => setLayers((prev) => ({ ...prev, ...patch }))}
+          />
+        )}
+
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {session ? (
+            <ViewportSvg
+              sessionId={session.session_id}
+              scene={session.scene}
+              preview={preview}
+              selected={selected}
+              onSelect={(ent) => {
+                setSelected(ent);
+                if (ent) setRightOpen(true);
+              }}
+              layers={layers}
+              onToggleGrid={() => setLayers((prev) => ({ ...prev, grid: !prev.grid }))}
+              fitSignal={fitSignal}
+              pickingAnchorSegment={pickingAnchorSegment}
+              onPickAnchorVertex={(vertexId) => {
+                if (!pickingAnchorSegment) return;
+                setPickedAnchorVertexId((prev) => ({
+                  segmentId: pickingAnchorSegment.id,
+                  vertexId,
+                  seq: (prev?.seq ?? 0) + 1,
+                }));
+                setPickingAnchorSegment(null);
+              }}
+              onCancelAnchorPick={() => setPickingAnchorSegment(null)}
+            />
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-white p-8 text-center">
+              <FolderOpen className="h-8 w-8 text-slate-400" />
+              <div className="space-y-1">
+                <h1 className="text-sm font-semibold text-slate-900">Brak otwartego projektu</h1>
+                <p className="text-xs text-slate-600">
+                  Wybierz projekt JSON z panelu po lewej stronie, aby otworzyć interaktywny rzut 2D.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button variant="default" onClick={() => setWizardOpen(true)}>
+                  <FilePlus2 className="h-3.5 w-3.5" />
+                  Nowy projekt
+                </Button>
+                <Button variant="secondary" onClick={() => void loadProjects()}>
+                  Odśwież listę projektów
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {bottomOpen && (
+            <BottomDock
+              activeTab={bottomTab}
+              onTabChange={setBottomTab}
+              scene={session?.scene ?? null}
+              preview={preview}
+              history={session?.history ?? []}
+              redoHistory={session?.redo_history ?? []}
+              busy={busy}
+              onSelectEntity={(ent) => {
+                setSelected(ent);
+                setRightOpen(true);
+              }}
+              onJumpToElementId={handleJumpToElementId}
+              onCancelPreview={() => {
+                setPreview(null);
+                setPendingOp(null);
+              }}
+              onApplyPreview={() => void handleApplyPreview()}
+            />
+          )}
+        </main>
+
+        {rightOpen && session && (
+          <PropertiesPanel
+            scene={session.scene}
+            selected={selected}
+            busy={busy}
+            onPreview={(op) => void handlePreview(op)}
+            onSelectEntity={(ent) => setSelected(ent)}
+            onStartAnchorPick={(seg) => setPickingAnchorSegment(seg)}
+            pickedAnchorVertexId={pickedAnchorVertexId}
+          />
+        )}
+      </div>
+
+      <StatusBar scene={session?.scene ?? null} backendConnected={backendConnected} />
+
+      <ExportDialog
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        canExport={session?.validation.is_valid ?? false}
+        hasUnderlay={
+          session?.scene.underlay !== null &&
+          session?.scene.underlay?.calibrated === true &&
+          !(
+            session.scene.underlay.source_format === "pdf" &&
+            session.scene.underlay.render_image_path === null
+          )
+        }
+        busy={busy}
+        onExport={(params) => void handleExport(params)}
+      />
+
+      <SaveAsDialog
+        open={saveAsOpen}
+        onOpenChange={setSaveAsOpen}
+        defaultPath={
+          session
+            ? session.relative_path.replace(/\.json$/i, "_kopia.json")
+            : "nowy_projekt.json"
+        }
+        busy={busy}
+        onSaveAs={(p, ow) => void handleSaveAs(p, ow)}
+      />
+
+      <UnsavedChangesDialog
+        open={pendingSwitchPath !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingSwitchPath(null);
+        }}
+        targetPath={pendingSwitchPath}
+        busy={busy}
+        onDiscard={() => {
+          const target = pendingSwitchPath;
+          setPendingSwitchPath(null);
+          if (target) void openProjectNow(target, { closePreviousFirst: true });
+        }}
+        onSaveAndContinue={() => {
+          void (async () => {
+            const target = pendingSwitchPath;
+            const saved = await handleSave(false);
+            if (saved && target) {
+              setPendingSwitchPath(null);
+              await openProjectNow(target);
+            }
+          })();
+        }}
+      />
+
+      <ExternalConflictDialog
+        open={conflictOpen}
+        onOpenChange={setConflictOpen}
+        busy={busy}
+        onSaveAsNew={() => {
+          setConflictOpen(false);
+          setSaveAsOpen(true);
+        }}
+        onForceOverwrite={() => void handleSave(true)}
+      />
+
+      <NewProjectWizard
+        open={wizardOpen}
+        onOpenChange={setWizardOpen}
+        hasUnsavedSession={Boolean(session?.summary.is_dirty)}
+        onProjectCreated={(createdSession, relativePath) => {
+          const prevSessionId = sessionIdRef.current;
+          if (createdSession) {
+            if (prevSessionId && prevSessionId !== createdSession.session_id) {
+              void scan2planApi.closeSession(prevSessionId).catch(() => {});
+            }
+            sessionIdRef.current = createdSession.session_id;
+            setSession(createdSession);
+            setSelected(null);
+            setPreview(null);
+            setPendingOp(null);
+            setPickingAnchorSegment(null);
+            setPickedAnchorVertexId(null);
+            setBottomTab("validation");
+            setRightOpen(true);
+            setNotice({
+              kind: "success",
+              message: `Utworzono i otwarto projekt „${relativePath}”.`,
+            });
+          } else {
+            void (async () => {
+              const ok = await openProjectNow(relativePath, {
+                closePreviousFirst: Boolean(prevSessionId),
+              });
+              if (ok) {
+                setNotice({
+                  kind: "success",
+                  message: `Utworzono i otwarto projekt „${relativePath}”.`,
+                });
+              }
+            })();
+          }
+          void loadProjects({ silentError: true });
+        }}
+      />
+    </div>
+  );
+}
+
+export default App;

@@ -1,0 +1,801 @@
+"""Workspace-jailed project storage with symlink defense, atomic saves, and conflict detection (v0.4 – TASK 004B).
+
+Security guarantees:
+- All project reads, writes, directory listings, and archival underlay asset resolutions
+  are strictly confined to the configured `--workspace` directory.
+- External URLs, absolute escape paths, null bytes, path traversal (`..`), and symlinks
+  pointing outside the workspace are rejected with `WorkspaceSecurityError`.
+- Writes are atomic (`tmp` in target directory -> `fsync` -> `os.replace`) and refuse to
+  write through symlinks, overwrite existing files without consent, or silently clobber
+  files modified outside the editor (`EXTERNAL_FILE_CONFLICT`).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from scan2plan.models import Apartment
+from scan2plan.underlay_import import compute_file_sha256
+from scan2plan.validation import validate_apartment
+
+MAX_PROJECT_JSON_BYTES: int = 20 * 1024 * 1024  # 20 MB safety guard
+MAX_UNDERLAY_UPLOAD_BYTES: int = 25 * 1024 * 1024  # 25 MB safety guard
+ALLOWED_UNDERLAY_EXTENSIONS: frozenset[str] = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".dxf"})
+_SAFE_UNDERLAY_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_IGNORED_DIR_NAMES = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"})
+_EXTERNAL_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://|^(?:data|javascript|file):", re.IGNORECASE)
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+class WorkspaceError(ValueError):
+    """Base error for workspace operations."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
+
+class WorkspaceSecurityError(WorkspaceError):
+    """Raised on path traversal, symlink escape, external URL, or forbidden path access."""
+
+
+class WorkspaceConflictError(WorkspaceError):
+    """Raised on accidental overwrite or external on-disk file modification conflict."""
+
+
+class WorkspaceNotFoundError(FileNotFoundError):
+    """Raised when a requested project or asset does not exist inside the workspace."""
+
+    def __init__(self, message: str) -> None:
+        self.code = "FILE_NOT_FOUND"
+        super().__init__(message)
+
+
+class UnderlayFileSummary(BaseModel):
+    """Metadata summary of an archival underlay file inside the workspace."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    relative_path: str
+    filename: str
+    extension: str
+    size_bytes: int
+    modified_at_utc: str
+
+
+class ProjectSummary(BaseModel):
+    """Metadata summary of a single Apartment JSON file inside the workspace."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    relative_path: str
+    filename: str
+    project_id: str
+    name: str
+    schema_version: str
+    state: str
+    room_count: int
+    has_underlay: bool
+    is_valid_apartment: bool
+    size_bytes: int
+    modified_at_utc: str
+    sha256: str
+
+
+def _reject_unsafe_raw_string(raw_path: str, label: str = "ścieżka") -> str:
+    if "\x00" in raw_path or "\r" in raw_path or "\n" in raw_path:
+        raise WorkspaceSecurityError("PATH_TRAVERSAL", f"Niedozwolone znaki sterujące w {label}.")
+    cleaned = raw_path.strip()
+    if not cleaned:
+        raise WorkspaceSecurityError("INVALID_PATH", f"Pusta {label} pliku.")
+    if _EXTERNAL_URL_RE.match(cleaned) or cleaned.startswith("//") or cleaned.startswith("\\\\"):
+        raise WorkspaceSecurityError(
+            "EXTERNAL_URL_FORBIDDEN",
+            f"Zewnętrzne adresy URL i ścieżki sieciowe są zabronione ({label}).",
+        )
+    return cleaned
+
+
+def _check_no_symlink_escape(root: Path, candidate: Path, *, forbid_final_symlink: bool = False) -> Path:
+    """Verify every existing prefix component and the resolved target stay inside `root`."""
+    try:
+        rel_parts = candidate.relative_to(root).parts
+    except ValueError as exc:
+        raise WorkspaceSecurityError(
+            "PATH_TRAVERSAL",
+            "Ścieżka wykracza poza dozwolony katalog roboczy (--workspace).",
+        ) from exc
+
+    current = root
+    for idx, part in enumerate(rel_parts):
+        if part in ("", ".", ".."):
+            raise WorkspaceSecurityError(
+                "PATH_TRAVERSAL",
+                "Niedozwolony segment ścieżki ('..') poza katalogiem roboczym.",
+            )
+        current = current / part
+        is_last = idx == len(rel_parts) - 1
+        try:
+            is_link = current.is_symlink()
+        except NotADirectoryError as exc:
+            raise WorkspaceSecurityError(
+                "INVALID_FILE_TYPE",
+                "Element ścieżki nadrzędnej jest zwykłym plikiem, a nie katalogiem.",
+            ) from exc
+        except OSError as exc:
+            raise WorkspaceError(
+                "INVALID_PATH",
+                "Nieprawidłowa lub zbyt długa ścieżka pliku w katalogu roboczym.",
+            ) from exc
+        if is_link:
+            if is_last and forbid_final_symlink:
+                raise WorkspaceSecurityError(
+                    "SYMLINK_ESCAPE",
+                    "Zapis bezpośrednio przez link symboliczny jest zabroniony ze względów bezpieczeństwa.",
+                )
+            try:
+                resolved_step = current.resolve()
+            except RuntimeError as exc:
+                raise WorkspaceSecurityError(
+                    "SYMLINK_ESCAPE",
+                    "Wykryto pętlę linków symbolicznych w ścieżce pliku.",
+                ) from exc
+            except OSError as exc:
+                raise WorkspaceError(
+                    "INVALID_PATH",
+                    "Nie udało się bezpiecznie rozwiązać linku symbolicznego.",
+                ) from exc
+            if not resolved_step.is_relative_to(root):
+                raise WorkspaceSecurityError(
+                    "SYMLINK_ESCAPE",
+                    "Link symboliczny prowadzi poza dozwolony katalog roboczy (--workspace).",
+                )
+
+    try:
+        resolved = candidate.resolve()
+    except RuntimeError as exc:
+        raise WorkspaceSecurityError(
+            "SYMLINK_ESCAPE",
+            "Wykryto pętlę linków symbolicznych w ścieżce pliku.",
+        ) from exc
+    except NotADirectoryError as exc:
+        raise WorkspaceSecurityError(
+            "INVALID_FILE_TYPE",
+            "Element ścieżki nadrzędnej jest zwykłym plikiem, a nie katalogiem.",
+        ) from exc
+    except OSError as exc:
+        raise WorkspaceError(
+            "INVALID_PATH",
+            "Nieprawidłowa lub zbyt długa ścieżka pliku w katalogu roboczym.",
+        ) from exc
+    if not resolved.is_relative_to(root):
+        raise WorkspaceSecurityError(
+            "SYMLINK_ESCAPE",
+            "Docelowa ścieżka po rozwinięciu linków wykracza poza katalog roboczy (--workspace).",
+        )
+    return resolved
+
+
+class WorkspaceStore:
+    """Workspace-confined project and underlay asset store."""
+
+    def __init__(self, root: Path) -> None:
+        if not root.exists() or not root.is_dir():
+            raise WorkspaceNotFoundError(
+                f"Katalog roboczy (--workspace) nie istnieje lub nie jest katalogiem: '{root}'."
+            )
+        self._root: Path = root.resolve(strict=True)
+
+    @property
+    def root(self) -> Path:
+        return self._root
+
+    def to_relative_posix(self, path: Path) -> str:
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError) as exc:
+            raise WorkspaceSecurityError(
+                "SYMLINK_ESCAPE",
+                "Nie można bezpiecznie rozwiązać ścieżki w katalogu roboczym.",
+            ) from exc
+        if not resolved.is_relative_to(self._root):
+            raise WorkspaceSecurityError(
+                "PATH_TRAVERSAL",
+                "Ścieżka znajduje się poza katalogiem roboczym (--workspace).",
+            )
+        return resolved.relative_to(self._root).as_posix()
+
+    def resolve_workspace_path(
+        self,
+        raw_path: str,
+        *,
+        require_json: bool = False,
+        must_exist: bool = False,
+        forbid_final_symlink: bool = False,
+    ) -> Path:
+        """Validate a client-supplied relative path strictly inside `self.root`."""
+        cleaned = _reject_unsafe_raw_string(raw_path, "ścieżka projektu")
+        normalized = cleaned.replace("\\", "/")
+
+        if normalized.startswith("/") or _WIN_DRIVE_RE.match(normalized) or Path(normalized).is_absolute():
+            raise WorkspaceSecurityError(
+                "PATH_TRAVERSAL",
+                "Wymagana jest ścieżka względna wewnątrz katalogu roboczego (--workspace).",
+            )
+        if normalized.endswith("/"):
+            raise WorkspaceSecurityError(
+                "INVALID_PATH",
+                "Ścieżka pliku projektu nie może kończyć się znakiem '/'.",
+            )
+
+        parts = [p for p in normalized.split("/") if p != ""]
+        if not parts or any(p in (".", "..") for p in parts):
+            raise WorkspaceSecurityError(
+                "PATH_TRAVERSAL",
+                "Ścieżka projektu zawiera niedozwolone odwołania względne ('..').",
+            )
+
+        candidate = self._root.joinpath(*parts)
+        resolved = _check_no_symlink_escape(
+            self._root, candidate, forbid_final_symlink=forbid_final_symlink
+        )
+
+        if require_json and resolved.suffix.lower() != ".json":
+            raise WorkspaceSecurityError(
+                "INVALID_PROJECT_EXTENSION",
+                "Plik projektu musi mieć rozszerzenie '.json'.",
+            )
+
+        if must_exist:
+            try:
+                exists = resolved.exists()
+            except OSError as exc:
+                raise WorkspaceError(
+                    "INVALID_PATH",
+                    "Nieprawidłowa ścieżka pliku w katalogu roboczym.",
+                ) from exc
+            if not exists:
+                raise WorkspaceNotFoundError(
+                    f"Nie znaleziono pliku '{'/'.join(parts)}' w katalogu roboczym."
+                )
+            try:
+                st = resolved.stat()
+            except OSError as exc:
+                raise WorkspaceError(
+                    "INVALID_PATH",
+                    "Nie można odczytać metadanych pliku w katalogu roboczym.",
+                ) from exc
+            if not stat.S_ISREG(st.st_mode):
+                raise WorkspaceSecurityError(
+                    "INVALID_FILE_TYPE",
+                    "Wskazana ścieżka nie jest zwykłym plikiem.",
+                )
+
+        return resolved
+
+    def resolve_underlay_asset(
+        self,
+        raw_path: str,
+        *,
+        project_file: Path,
+        fallback_base_dir: Path | None = None,
+    ) -> Path:
+        """Resolve an underlay asset strictly inside `self.root`, rejecting symlinks/URLs outside."""
+        cleaned = _reject_unsafe_raw_string(raw_path, "ścieżka podkładu")
+        normalized = cleaned.replace("\\", "/")
+        if _WIN_DRIVE_RE.match(normalized):
+            raise WorkspaceSecurityError(
+                "PATH_TRAVERSAL",
+                "Ścieżka podkładu zawiera niedozwolony identyfikator dysku.",
+            )
+        if normalized.endswith("/"):
+            raise WorkspaceSecurityError(
+                "INVALID_PATH",
+                "Ścieżka podkładu nie może kończyć się znakiem '/'.",
+            )
+        p = Path(normalized)
+
+        candidates: list[Path] = []
+        if p.is_absolute():
+            candidates.append(p)
+        else:
+            candidates.append(project_file.parent / p)
+            if fallback_base_dir is not None and fallback_base_dir != project_file.parent:
+                candidates.append(fallback_base_dir / p)
+            candidates.append(self._root / p)
+
+        # Evaluate candidates in priority order; try fallback_base_dir if project_file.parent
+        # is shallower after save-as, while still blocking any symlink escape immediately.
+        last_missing: Path | None = None
+        saw_escape = False
+        had_safe_candidate = False
+        for cand in candidates:
+            if p.is_absolute():
+                try:
+                    resolved_abs = cand.resolve()
+                except RuntimeError as exc:
+                    raise WorkspaceSecurityError(
+                        "SYMLINK_ESCAPE",
+                        "Wykryto pętlę linków symbolicznych w ścieżce pliku podkładu.",
+                    ) from exc
+                except OSError as exc:
+                    raise WorkspaceError(
+                        "INVALID_PATH",
+                        "Nieprawidłowa ścieżka pliku podkładu.",
+                    ) from exc
+                if not resolved_abs.is_relative_to(self._root):
+                    saw_escape = True
+                    continue
+                had_safe_candidate = True
+                try:
+                    exists_abs = resolved_abs.exists()
+                except OSError as exc:
+                    raise WorkspaceError(
+                        "INVALID_PATH",
+                        "Nieprawidłowa ścieżka pliku podkładu.",
+                    ) from exc
+                if not exists_abs:
+                    last_missing = resolved_abs
+                    continue
+                try:
+                    st = resolved_abs.stat()
+                except OSError as exc:
+                    raise WorkspaceError(
+                        "INVALID_PATH",
+                        "Nie można odczytać metadanych zasobu podkładu.",
+                    ) from exc
+                if not stat.S_ISREG(st.st_mode):
+                    raise WorkspaceSecurityError(
+                        "INVALID_FILE_TYPE",
+                        "Zasób podkładu nie jest zwykłym plikiem.",
+                    )
+                return resolved_abs
+
+            # Relative path: allow sibling relative refs like "../images/plan.png" ONLY if inside self._root
+            norm_path = Path(os.path.normpath(str(cand)))
+            if not norm_path.is_relative_to(self._root):
+                saw_escape = True
+                continue
+            resolved_rel = _check_no_symlink_escape(self._root, norm_path)
+            had_safe_candidate = True
+            try:
+                exists_rel = resolved_rel.exists()
+            except OSError as exc:
+                raise WorkspaceError(
+                    "INVALID_PATH",
+                    "Nieprawidłowa ścieżka pliku podkładu.",
+                ) from exc
+            if exists_rel:
+                try:
+                    st = resolved_rel.stat()
+                except OSError as exc:
+                    raise WorkspaceError(
+                        "INVALID_PATH",
+                        "Nie można odczytać metadanych zasobu podkładu.",
+                    ) from exc
+                if not stat.S_ISREG(st.st_mode):
+                    raise WorkspaceSecurityError(
+                        "INVALID_FILE_TYPE",
+                        "Zasób podkładu nie jest zwykłym plikiem.",
+                    )
+                return resolved_rel
+            last_missing = resolved_rel
+
+        if saw_escape and not had_safe_candidate:
+            raise WorkspaceSecurityError(
+                "PATH_TRAVERSAL",
+                "Ścieżka podkładu wykracza poza katalog roboczy (--workspace).",
+            )
+
+        raise WorkspaceNotFoundError(
+            f"Nie znaleziono pliku podkładu '{cleaned}' wewnątrz katalogu roboczego"
+            + (f" ({last_missing.name})." if last_missing is not None else ".")
+        )
+
+    def _inspect_project_file(self, path: Path) -> ProjectSummary | None:
+        try:
+            st = path.stat()
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_PROJECT_JSON_BYTES:
+                return None
+            raw_bytes = path.read_bytes()
+            data = json.loads(raw_bytes.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+
+        if not isinstance(data, dict):
+            return None
+        # Distinguish Apartment JSON files from auxiliary specs (calibration/vectorization/measurements)
+        required_keys = {"project_id", "vertices", "boundary_segments", "rooms"}
+        if not required_keys.issubset(data.keys()):
+            return None
+
+        try:
+            apt = Apartment.model_validate(data)
+        except ValidationError:
+            return None
+
+        report = validate_apartment(apt)
+        sha256 = hashlib.sha256(raw_bytes).hexdigest()
+        mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat()
+        return ProjectSummary(
+            relative_path=self.to_relative_posix(path),
+            filename=path.name,
+            project_id=apt.project_id,
+            name=apt.name,
+            schema_version=apt.schema_version,
+            state=apt.state.value,
+            room_count=len(apt.rooms),
+            has_underlay=apt.underlay is not None,
+            is_valid_apartment=report.is_valid,
+            size_bytes=st.st_size,
+            modified_at_utc=mtime,
+            sha256=sha256,
+        )
+
+    def list_projects(self) -> list[ProjectSummary]:
+        """List all Apartment JSON files strictly inside the workspace without following symlinks."""
+        results: list[ProjectSummary] = []
+        for dirpath, dirnames, filenames in os.walk(self._root, followlinks=False):
+            # Prune hidden/ignored dirs and symlinked directories
+            current_dir = Path(dirpath)
+            pruned: list[str] = []
+            for dname in sorted(dirnames):
+                if dname in _IGNORED_DIR_NAMES or dname.startswith("."):
+                    continue
+                sub = current_dir / dname
+                if sub.is_symlink():
+                    continue
+                pruned.append(dname)
+            dirnames[:] = pruned
+
+            for fname in sorted(filenames):
+                if not fname.lower().endswith(".json") or fname.startswith("."):
+                    continue
+                fpath = current_dir / fname
+                if fpath.is_symlink():
+                    continue
+                summary = self._inspect_project_file(fpath)
+                if summary is not None:
+                    results.append(summary)
+
+        results.sort(key=lambda item: item.relative_path)
+        return results
+
+    def read_apartment(self, rel_path: str) -> tuple[Path, Apartment, str]:
+        """Read and parse an Apartment JSON file strictly inside the workspace."""
+        resolved = self.resolve_workspace_path(rel_path, require_json=True, must_exist=True)
+        st = resolved.stat()
+        if st.st_size > MAX_PROJECT_JSON_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Plik projektu przekracza dopuszczalny limit rozmiaru ({MAX_PROJECT_JSON_BYTES} B).",
+            )
+        raw_bytes = resolved.read_bytes()
+        sha256 = hashlib.sha256(raw_bytes).hexdigest()
+        try:
+            text = raw_bytes.decode("utf-8")
+            apt = Apartment.model_validate_json(text)
+        except (UnicodeDecodeError, ValidationError, ValueError) as exc:
+            raise WorkspaceError(
+                "INVALID_PROJECT_JSON",
+                f"Nie można wczytać pliku projektu jako modelu Apartment: {exc}",
+            ) from exc
+        return resolved, apt, sha256
+
+    def check_external_change(self, resolved_path: Path, expected_sha256: str) -> bool:
+        """Return True if the file was deleted or modified on disk since expected_sha256."""
+        if not resolved_path.is_file():
+            return True
+        try:
+            return compute_file_sha256(resolved_path) != expected_sha256
+        except OSError:
+            return True
+
+    def write_apartment_atomic(
+        self,
+        rel_path: str,
+        apartment: Apartment,
+        *,
+        expected_sha256: str | None = None,
+        create_only: bool = False,
+        allow_overwrite: bool = False,
+        force_external_conflict: bool = False,
+    ) -> tuple[Path, str]:
+        """Atomically write an Apartment JSON file inside the workspace with overwrite & conflict guards."""
+        target = self.resolve_workspace_path(
+            rel_path,
+            require_json=True,
+            must_exist=False,
+            forbid_final_symlink=True,
+        )
+
+        # Verify parent path components are not existing regular files
+        rel_parent_parts = target.parent.relative_to(self._root).parts
+        cur_prefix = self._root
+        for part in rel_parent_parts:
+            cur_prefix = cur_prefix / part
+            try:
+                if cur_prefix.exists() and not cur_prefix.is_dir():
+                    raise WorkspaceSecurityError(
+                        "INVALID_FILE_TYPE",
+                        "Element ścieżki nadrzędnej istnieje i nie jest katalogiem.",
+                    )
+            except WorkspaceError:
+                raise
+            except OSError as exc:
+                raise WorkspaceError(
+                    "INVALID_PATH",
+                    "Nieprawidłowa ścieżka katalogu docelowego w przestrzeni roboczej.",
+                ) from exc
+
+        # Double-check target itself isn't a symlink or non-regular file (directory, FIFO, socket)
+        try:
+            is_target_link = target.is_symlink()
+            target_exists = target.exists()
+        except NotADirectoryError as exc:
+            raise WorkspaceSecurityError(
+                "INVALID_FILE_TYPE",
+                "Element ścieżki nadrzędnej jest zwykłym plikiem, a nie katalogiem.",
+            ) from exc
+        except OSError as exc:
+            raise WorkspaceError(
+                "INVALID_PATH",
+                "Nieprawidłowa lub zbyt długa ścieżka docelowego pliku projektu.",
+            ) from exc
+
+        if is_target_link:
+            raise WorkspaceSecurityError(
+                "SYMLINK_ESCAPE",
+                "Zapis bezpośrednio przez link symboliczny jest zabroniony.",
+            )
+        if target_exists:
+            try:
+                st = target.stat()
+            except OSError as exc:
+                raise WorkspaceError(
+                    "IO_ERROR",
+                    "Nie można sprawdzić metadanych pliku docelowego.",
+                ) from exc
+            if not stat.S_ISREG(st.st_mode):
+                raise WorkspaceSecurityError(
+                    "INVALID_FILE_TYPE",
+                    "Docelowa ścieżka nie jest zwykłym plikiem JSON.",
+                )
+
+        if create_only and target_exists and not allow_overwrite:
+            raise WorkspaceConflictError(
+                "FILE_ALREADY_EXISTS",
+                f"Plik '{self.to_relative_posix(target)}' już istnieje. "
+                f"Zatwierdź nadpisanie (overwrite=True) lub wybierz inną nazwę.",
+            )
+
+        if expected_sha256 is not None:
+            if not target_exists:
+                if not force_external_conflict:
+                    raise WorkspaceConflictError(
+                        "EXTERNAL_FILE_CONFLICT",
+                        f"Plik '{self.to_relative_posix(target)}' został usunięty lub przeniesiony poza edytorem.",
+                    )
+            else:
+                try:
+                    current_sha = compute_file_sha256(target)
+                except OSError as exc:
+                    raise WorkspaceError(
+                        "IO_ERROR",
+                        "Nie można odczytać istniejącego pliku projektu przed zapisem.",
+                    ) from exc
+                if current_sha != expected_sha256 and not force_external_conflict:
+                    raise WorkspaceConflictError(
+                        "EXTERNAL_FILE_CONFLICT",
+                        f"Plik '{self.to_relative_posix(target)}' został zmodyfikowany na dysku poza edytorem. "
+                        f"Zapisz jako nowy plik lub jawnie wymuś nadpisanie (force_overwrite=True).",
+                    )
+
+        payload_bytes = (apartment.model_dump_json(indent=2) + "\n").encode("utf-8")
+        if len(payload_bytes) > MAX_PROJECT_JSON_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Serializowany plik projektu przekracza dopuszczalny limit rozmiaru ({MAX_PROJECT_JSON_BYTES} B).",
+            )
+        new_sha = hashlib.sha256(payload_bytes).hexdigest()
+
+        # Safely create parent directories inside workspace
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except FileExistsError as exc:
+            raise WorkspaceSecurityError(
+                "INVALID_FILE_TYPE",
+                "Nie można utworzyć katalogu docelowego: element ścieżki nadrzędnej jest plikiem.",
+            ) from exc
+        except OSError as exc:
+            raise WorkspaceError(
+                "IO_ERROR",
+                "Nie udało się utworzyć katalogu docelowego w przestrzeni roboczej.",
+            ) from exc
+
+        # Re-verify parent containment after mkdir
+        _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=target.parent,
+                prefix=".scan2plan_save_",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write(payload_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, target)
+            tmp_path = None
+        except OSError as exc:
+            raise WorkspaceError(
+                "IO_ERROR",
+                "Nie udało się bezpiecznie zapisać pliku projektu na dysku (błąd systemu plików).",
+            ) from exc
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+        return target, new_sha
+
+    def list_underlay_files(self) -> list[UnderlayFileSummary]:
+        """List PDF/PNG/JPG/DXF underlay candidates strictly inside workspace without following symlinks."""
+        results: list[UnderlayFileSummary] = []
+        for dirpath, dirnames, filenames in os.walk(self._root, followlinks=False):
+            current_dir = Path(dirpath)
+            pruned: list[str] = []
+            for dname in sorted(dirnames):
+                if dname in _IGNORED_DIR_NAMES or dname.startswith("."):
+                    continue
+                if (current_dir / dname).is_symlink():
+                    continue
+                pruned.append(dname)
+            dirnames[:] = pruned
+
+            for fname in sorted(filenames):
+                if fname.startswith("."):
+                    continue
+                ext = Path(fname).suffix.lower()
+                if ext not in ALLOWED_UNDERLAY_EXTENSIONS:
+                    continue
+                fpath = current_dir / fname
+                if fpath.is_symlink():
+                    continue
+                try:
+                    st = fpath.stat()
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                results.append(
+                    UnderlayFileSummary(
+                        relative_path=self.to_relative_posix(fpath),
+                        filename=fname,
+                        extension=ext.lstrip("."),
+                        size_bytes=st.st_size,
+                        modified_at_utc=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+                    )
+                )
+        results.sort(key=lambda item: item.relative_path)
+        return results
+
+    def save_underlay_upload(
+        self,
+        raw_filename: str,
+        payload_bytes: bytes,
+        *,
+        subdir: str = "underlays",
+    ) -> Path:
+        """Atomically save a validated underlay upload strictly inside `workspace/<subdir>/`."""
+        return self.save_underlay_upload_tracked(raw_filename, payload_bytes, subdir=subdir)[0]
+
+    def save_underlay_upload_tracked(
+        self,
+        raw_filename: str,
+        payload_bytes: bytes,
+        *,
+        subdir: str = "underlays",
+    ) -> tuple[Path, bool]:
+        """Like `save_underlay_upload` but also reports whether a NEW file was created (vs dedup)."""
+        cleaned = _reject_unsafe_raw_string(raw_filename, "nazwa pliku podkładu")
+        if "/" in cleaned or "\\" in cleaned or ".." in cleaned or ":" in cleaned:
+            raise WorkspaceSecurityError(
+                "PATH_TRAVERSAL",
+                "Nazwa przesyłanego pliku podkładu nie może zawierać ścieżek ani '..'.",
+            )
+        ext = Path(cleaned).suffix.lower()
+        if ext == ".dwg":
+            raise WorkspaceError(
+                "UNDERLAY_UNSUPPORTED_FORMAT",
+                "Format DWG nie jest obsługiwany. Wyeksportuj plik do formatu DXF (R2010+) lub PDF.",
+            )
+        if ext not in ALLOWED_UNDERLAY_EXTENSIONS:
+            raise WorkspaceError(
+                "UNDERLAY_UNSUPPORTED_FORMAT",
+                f"Nieobsługiwany format podkładu '{ext or '(brak)'}'. Dozwolone: PDF, PNG, JPG, DXF.",
+            )
+        if not payload_bytes:
+            raise WorkspaceError("UNDERLAY_EMPTY_FILE", "Przesłany plik podkładu jest pusty.")
+        if len(payload_bytes) > MAX_UNDERLAY_UPLOAD_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Plik podkładu przekracza maksymalny limit rozmiaru ({MAX_UNDERLAY_UPLOAD_BYTES // (1024 * 1024)} MB).",
+            )
+
+        stem = _SAFE_UNDERLAY_NAME_RE.sub("_", Path(cleaned).stem).strip("._") or "underlay"
+        safe_stem = stem[:80]
+        sha_prefix = hashlib.sha256(payload_bytes).hexdigest()[:8]
+        safe_name = f"{safe_stem}_{sha_prefix}{ext}"
+        rel_target = f"{subdir}/{safe_name}"
+        target = self.resolve_workspace_path(rel_target, require_json=False, forbid_final_symlink=True)
+
+        # Ensure parent directory is safe (no file pretending to be directory / symlink escape)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except FileExistsError as exc:
+            raise WorkspaceSecurityError(
+                "INVALID_FILE_TYPE",
+                "Katalog docelowy na podkłady w przestrzeni roboczej jest zwykłym plikiem.",
+            ) from exc
+        except OSError as exc:
+            raise WorkspaceError(
+                "IO_ERROR",
+                "Nie udało się utworzyć katalogu na podkłady w przestrzeni roboczej.",
+            ) from exc
+        _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+
+        # Deduplicate identical content upload cleanly without overwriting unrelated files
+        if target.exists():
+            try:
+                if target.is_file() and compute_file_sha256(target) == hashlib.sha256(payload_bytes).hexdigest():
+                    return target, False
+            except OSError:
+                pass
+            unique_name = f"{safe_stem}_{hashlib.sha256(payload_bytes).hexdigest()[:12]}{ext}"
+            target = self.resolve_workspace_path(
+                f"{subdir}/{unique_name}", require_json=False, forbid_final_symlink=True
+            )
+
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=target.parent,
+                prefix=".scan2plan_upl_",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write(payload_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, target)
+            tmp_path = None
+        except OSError as exc:
+            raise WorkspaceError(
+                "IO_ERROR",
+                "Nie udało się bezpiecznie zapisać pliku podkładu w katalogu roboczym.",
+            ) from exc
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return target, True

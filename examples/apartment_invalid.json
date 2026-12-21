@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0",
+  "project_id": "DEMO-INVALID-004",
+  "name": "Mieszkanie testowe – samoprzecięcie",
+  "units": "m",
+  "state": "observed",
+  "vertices": [
+    {
+      "id": "v1",
+      "x": 0.0,
+      "y": 0.0,
+      "source": "manual_measurement"
+    },
+    {
+      "id": "v2",
+      "x": 4.0,
+      "y": 4.0,
+      "source": "manual_measurement"
+    },
+    {
+      "id": "v3",
+      "x": 0.0,
+      "y": 4.0,
+      "source": "manual_measurement"
+    },
+    {
+      "id": "v4",
+      "x": 4.0,
+      "y": 0.0,
+      "source": "manual_measurement"
+    }
+  ],
+  "boundary_segments": [
+    {
+      "id": "seg_001",
+      "start_vertex_id": "v1",
+      "end_vertex_id": "v2",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_002",
+      "start_vertex_id": "v2",
+      "end_vertex_id": "v3",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_003",
+      "start_vertex_id": "v3",
+      "end_vertex_id": "v4",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_004",
+      "start_vertex_id": "v4",
+      "end_vertex_id": "v1",
+      "structural_type": "unknown",
+      "thickness_m": null
+    }
+  ],
+  "rooms": [
+    {
+      "id": "room_invalid_001",
+      "name": "Pokój błędny",
+      "vertex_ids": ["v1", "v2", "v3", "v4"],
+      "height_m": 2.8,
+      "height_source": "manual_measurement"
+    }
+  ]
+}

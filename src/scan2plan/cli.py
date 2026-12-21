@@ -1,0 +1,773 @@
+"""Command-line interface for Scan2Plan AI (v0.1 – v0.3 – Archived Floor Plans)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from scan2plan.calibration import (
+    CalibrationError,
+    calibrate_underlay,
+    load_calibration_input_json,
+    load_underlay_json,
+    save_underlay_json,
+)
+from scan2plan.dxf_export import DxfVerificationError, ExportBlockedError, export_dxf
+from scan2plan.dxf_import import DxfImportError
+from scan2plan.geometry import GeometryError, calculate_apartment_metrics, format_pl_number
+from scan2plan.models import ValidationReport
+from scan2plan.pdf_export import (
+    PdfFontError,
+    PdfScaleOverflowError,
+    PdfVerificationError,
+    export_pdf,
+)
+from scan2plan.svg_export import (
+    SvgVerificationError,
+    export_svg,
+    export_underlay_overlay_svg,
+)
+from scan2plan.triangulation import (
+    TriangulationError,
+    build_apartment_from_measurements,
+    load_measurement_input_json,
+)
+from scan2plan.underlay_import import (
+    DEFAULT_PDF_DPI,
+    UnderlayImportError,
+    import_underlay,
+)
+from scan2plan.validation import (
+    load_and_validate_json,
+    validate_apartment,
+    write_validation_report,
+)
+from scan2plan.vectorization import (
+    VectorizationError,
+    load_vectorization_input_json,
+    vectorize_from_underlay,
+)
+
+
+def _format_pl_number(value: float, decimals: int = 2) -> str:
+    return format_pl_number(value, decimals=decimals)
+
+
+def _format_optional_metric(value: float | None, unit: str) -> str:
+    if value is None:
+        return "brak danych"
+    return f"{format_pl_number(value)} {unit}"
+
+
+def _parse_scale_arg(scale_str: str | None) -> int | None:
+    if scale_str is None or scale_str.lower() == "preview":
+        return None
+    cleaned = scale_str.strip()
+    if cleaned.startswith("1:"):
+        cleaned = cleaned[2:]
+    try:
+        denom = int(cleaned)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"Nieprawidłowa skala '{scale_str}'. Użyj: preview, 1:20, 1:50 lub 1:100."
+        ) from exc
+    if denom not in (20, 50, 100):
+        raise argparse.ArgumentTypeError(
+            f"Nieobsługiwana skala 1:{denom}. Dozwolone: preview, 1:20, 1:50, 1:100."
+        )
+    return denom
+
+
+def _print_validation_summary(report: ValidationReport, *, file=sys.stdout) -> None:
+    print(f"Walidacja: {report.status.polish_label}", file=file)
+    print(
+        f"Podsumowanie: błędy={report.error_count}, "
+        f"ostrzeżenia={report.warning_count}, informacje={report.info_count}",
+        file=file,
+    )
+    if report.issues:
+        for issue in report.issues:
+            elem = f" [{issue.affected_element_id}]" if issue.affected_element_id else ""
+            print(f"  - {issue.severity.value} ({issue.code}){elem}: {issue.message}", file=file)
+
+
+def _cmd_validate(args: argparse.Namespace) -> int:
+    input_path = Path(args.input_file)
+    _, report = load_and_validate_json(input_path)
+
+    if args.report:
+        report_path = Path(args.report)
+        write_validation_report(report, report_path)
+        print(f"Zapisano raport walidacji: {report_path}")
+
+    target_stream = sys.stdout if report.is_valid else sys.stderr
+    _print_validation_summary(report, file=target_stream)
+    return 0 if report.is_valid else 1
+
+
+def _cmd_inspect(args: argparse.Namespace) -> int:
+    input_path = Path(args.input_file)
+    apartment, report = load_and_validate_json(input_path)
+
+    if not report.is_valid or apartment is None:
+        print("Nie można przeprowadzić inspekcji – model zawiera błędy walidacji.", file=sys.stderr)
+        _print_validation_summary(report, file=sys.stderr)
+        return 1
+
+    try:
+        apt_metrics = calculate_apartment_metrics(apartment)
+    except GeometryError as exc:
+        print(f"Błąd obliczeń geometrycznych: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Projekt: {apartment.project_id}")
+
+    if apt_metrics.room_count == 1:
+        rm = apt_metrics.rooms[0]
+        print(f"Pomieszczenie: {rm.room_name}")
+        print()
+        print(f"Powierzchnia geometryczna: {format_pl_number(rm.area_m2)} m²")
+        print(f"Obwód: {format_pl_number(rm.perimeter_m)} m")
+        print(f"Wysokość: {_format_optional_metric(rm.height_m, 'm')}")
+        print(f"Kubatura: {_format_optional_metric(rm.volume_m3, 'm³')}")
+        print(f"Powierzchnia ścian brutto: {_format_optional_metric(rm.gross_wall_surface_m2, 'm²')}")
+        if rm.opening_count > 0:
+            print(
+                f"Powierzchnia otworów ({rm.opening_count}): "
+                f"{_format_optional_metric(rm.openings_area_m2, 'm²')}"
+            )
+            print(f"Powierzchnia ścian netto: {_format_optional_metric(rm.net_wall_surface_m2, 'm²')}")
+    else:
+        print(f"Nazwa: {apartment.name}")
+        print(f"Pomieszczenia ({apt_metrics.room_count}):")
+        for rm in apt_metrics.rooms:
+            print(f"  - {rm.room_name} ({rm.room_id}):")
+            print(f"      Powierzchnia geometryczna: {format_pl_number(rm.area_m2)} m²")
+            print(f"      Obwód: {format_pl_number(rm.perimeter_m)} m")
+            print(f"      Wysokość: {_format_optional_metric(rm.height_m, 'm')}")
+            print(f"      Kubatura: {_format_optional_metric(rm.volume_m3, 'm³')}")
+            print(
+                f"      Powierzchnia ścian brutto: "
+                f"{_format_optional_metric(rm.gross_wall_surface_m2, 'm²')}"
+            )
+            print(
+                f"      Powierzchnia ścian netto: "
+                f"{_format_optional_metric(rm.net_wall_surface_m2, 'm²')}"
+            )
+        print()
+        print(
+            f"Łączna powierzchnia geometryczna: "
+            f"{format_pl_number(apt_metrics.total_geometric_floor_area_m2)} m²"
+        )
+        print(f"Łączna kubatura: {_format_optional_metric(apt_metrics.total_volume_m3, 'm³')}")
+        print(
+            f"Łączna powierzchnia ścian brutto: "
+            f"{_format_optional_metric(apt_metrics.total_gross_wall_surface_m2, 'm²')}"
+        )
+        print(
+            f"Łączna powierzchnia otworów ({apt_metrics.opening_count}): "
+            f"{_format_optional_metric(apt_metrics.total_openings_area_m2, 'm²')}"
+        )
+        print(
+            f"Łączna powierzchnia ścian netto: "
+            f"{_format_optional_metric(apt_metrics.total_net_wall_surface_m2, 'm²')}"
+        )
+        if apt_metrics.wall_count > 0:
+            print(f"Ściany fizyczne: {apt_metrics.wall_count}")
+
+    print()
+    print(f"Walidacja: {report.status.polish_label}")
+    return 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    input_path = Path(args.input_file)
+    output_dir = Path(args.output)
+    dxf_path = output_dir / "inventory.dxf"
+    pdf_path = output_dir / "inventory.pdf"
+    svg_path = output_dir / "inventory.svg"
+    default_report_path = output_dir / "validation.json"
+
+    apartment, report = load_and_validate_json(input_path)
+
+    if not report.is_valid or apartment is None:
+        print(
+            "Eksport zablokowany: dane wejściowe zawierają błędy walidacji. "
+            "Nie utworzono ani nie nadpisano plików DXF, PDF ani SVG.",
+            file=sys.stderr,
+        )
+        _print_validation_summary(report, file=sys.stderr)
+
+        if args.report:
+            report_path = Path(args.report)
+            write_validation_report(report, report_path)
+            print(f"Zapisano raport błędów walidacji: {report_path}", file=sys.stderr)
+        elif not dxf_path.exists() and not pdf_path.exists() and not svg_path.exists():
+            write_validation_report(report, default_report_path)
+            print(f"Zapisano raport błędów walidacji: {default_report_path}", file=sys.stderr)
+        else:
+            print(
+                "Zachowano istniejące pliki wynikowe w katalogu wyjściowym. "
+                "Użyj flagi --report <ścieżka>, aby zapisać raport błędów w osobnym pliku.",
+                file=sys.stderr,
+            )
+        return 1
+
+    # Transactional staging: generate & verify ALL outputs in a staging directory before replacing any target file
+    output_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir = Path(tempfile.mkdtemp(prefix=".scan2plan_stage_", dir=output_dir))
+    report_target = Path(args.report) if args.report else default_report_path
+
+    try:
+        staged_dxf = staging_dir / "inventory.dxf"
+        staged_pdf = staging_dir / "inventory.pdf"
+        staged_svg = staging_dir / "inventory.svg"
+        staged_val = staging_dir / "validation.json"
+
+        dxf_result = export_dxf(apartment, staged_dxf)
+        pdf_result = export_pdf(
+            apartment,
+            staged_pdf,
+            scale=args.scale,
+            paper_size=args.paper,
+        )
+        with_underlay = bool(getattr(args, "with_underlay", False))
+        if with_underlay and (
+            apartment.underlay is None or apartment.underlay.calibration is None
+        ):
+            print(
+                "Ostrzeżenie: flaga --with-underlay została zignorowana – model nie zawiera skalibrowanego podkładu archiwalnego.",
+                file=sys.stderr,
+            )
+        svg_result = export_svg(
+            apartment,
+            staged_svg,
+            include_underlay=with_underlay,
+            underlay_base_dir=input_path.parent,
+        )
+        write_validation_report(report, staged_val)
+
+        # Commit all verified artifacts atomically
+        staged_dxf.replace(dxf_path)
+        staged_pdf.replace(pdf_path)
+        staged_svg.replace(svg_path)
+        if args.report:
+            write_validation_report(report, report_target)
+        else:
+            staged_val.replace(default_report_path)
+    except (
+        ExportBlockedError,
+        DxfVerificationError,
+        DxfImportError,
+        PdfVerificationError,
+        PdfFontError,
+        PdfScaleOverflowError,
+        SvgVerificationError,
+        GeometryError,
+        ValueError,
+        OSError,
+    ) as exc:
+        print(f"Błąd eksportu: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+
+    scale_desc = (
+        f"1:{args.scale} ({args.paper})"
+        if args.scale is not None
+        else f"poglądowy ({args.paper})"
+    )
+    print(f"Projekt: {apartment.project_id}")
+    print(f"Wygenerowano i zweryfikowano DXF: {dxf_path}")
+    print(
+        f"  - jednostki: mm ($INSUNITS={dxf_result.units_code}), "
+        f"odcinki: {dxf_result.line_count}/{dxf_result.expected_line_count}, "
+        f"drzwi: {dxf_result.door_entity_count}, okna: {dxf_result.window_entity_count}, "
+        f"błędy audytu: {dxf_result.audit_error_count}, poprawki audytu: {dxf_result.audit_fix_count}"
+    )
+    print(f"Wygenerowano i zweryfikowano PDF: {pdf_path}")
+    print(f"  - tryb: {scale_desc}, strony: {pdf_result.page_count}, weryfikacja pypdf: OK")
+    print(f"Wygenerowano i zweryfikowano SVG: {svg_path}")
+    print(
+        f"  - pokoje: {len(svg_result.room_ids_found)}, ściany: {len(svg_result.wall_ids_found)}, "
+        f"drzwi: {len(svg_result.door_ids_found)}, okna: {len(svg_result.window_ids_found)}, "
+        f"odwrócona oś Y: {'OK' if svg_result.y_axis_inverted_ok else 'BŁĄD'}"
+    )
+    print(f"Zapisano raport walidacji: {report_target}")
+    print(f"Walidacja: {report.status.polish_label}")
+    return 0
+
+
+def _cmd_triangulate(args: argparse.Namespace) -> int:
+    input_path = Path(args.measurements_file)
+    output_path = Path(args.output)
+
+    if not input_path.exists():
+        print(f"Nie znaleziono pliku pomiarów: '{input_path}'.", file=sys.stderr)
+        return 1
+
+    try:
+        measurement = load_measurement_input_json(input_path)
+        apartment, result = build_apartment_from_measurements(measurement)
+    except (
+        OSError,
+        json.JSONDecodeError,
+        ValidationError,
+        TriangulationError,
+        GeometryError,
+    ) as exc:
+        print(f"Błąd triangulacji pomiarów: {exc}", file=sys.stderr)
+        return 1
+
+    val_report = validate_apartment(apartment)
+    if not val_report.is_valid:
+        print("Zrekonstruowany model nie przeszedł walidacji:", file=sys.stderr)
+        _print_validation_summary(val_report, file=sys.stderr)
+        return 1
+
+    if result.check_discrepancies_m and not result.within_tolerance:
+        print(
+            f"Ostrzeżenie: przekątna kontrolna przekracza tolerancję "
+            f"({result.max_discrepancy_m * 1000.0:.2f} mm > "
+            f"{measurement.check_tolerance_m * 1000.0:.2f} mm).",
+            file=sys.stderr,
+        )
+        for pair_key, disc_m in result.check_discrepancies_m.items():
+            print(
+                f"  - przekątna {pair_key}: rozbieżność {disc_m * 1000.0:.2f} mm",
+                file=sys.stderr,
+            )
+        return 1
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f".{output_path.name}.tmp")
+    payload = json.dumps(
+        apartment.model_dump(mode="json"),
+        ensure_ascii=False,
+        indent=2,
+        allow_nan=False,
+    )
+    try:
+        tmp_path.write_text(payload + "\n", encoding="utf-8")
+        tmp_path.replace(output_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+    angles_str = ", ".join(f"{format_pl_number(a, 1)}°" for a in result.interior_angles_deg)
+    print(f"Zrekonstruowano geometrię pomieszczenia '{measurement.room_name}' -> {output_path}")
+    print(f"  - narożniki: {len(result.coordinates)}, kąty wewnętrzne: {angles_str}")
+    if result.convexity_unverified:
+        print(
+            f"  - UWAGA: istnieje {result.alternative_valid_solutions} możliwych rozwiązań "
+            f"(w tym wklęsłe); status ustawiono jako UNVERIFIED – zmierz dodatkową przekątną kontrolną."
+        )
+    if result.check_discrepancies_m:
+        print(
+            f"  - kontrola przekątnych (cross-check): maks. odchyłka "
+            f"{result.max_discrepancy_m * 1000.0:.2f} mm (OK)"
+        )
+    return 0
+
+
+def _cmd_import_underlay(args: argparse.Namespace) -> int:
+    source_path = Path(args.input_file)
+    output_path = Path(args.output)
+    render_png = Path(args.render_png) if args.render_png else None
+
+    if output_path.is_dir():
+        print(f"Błąd importu podkładu: ścieżka wyjściowa '{output_path}' jest katalogiem.", file=sys.stderr)
+        return 1
+    if render_png is not None and render_png.is_dir():
+        print(f"Błąd importu podkładu: ścieżka '--render-png' ('{render_png}') jest katalogiem.", file=sys.stderr)
+        return 1
+
+    staged_png: Path | None = None
+    try:
+        if render_png is not None:
+            render_png.parent.mkdir(parents=True, exist_ok=True)
+            staged_png = render_png.with_name(f".{render_png.name}.stage.png")
+        underlay = import_underlay(
+            source_path,
+            underlay_id=args.underlay_id,
+            pdf_page=args.page,
+            pdf_dpi=args.dpi,
+            render_png_path=staged_png,
+            declared_scale=args.declared_scale,
+            dxf_units=args.units,
+            dxf_layer=args.layer,
+        )
+        if render_png is not None and underlay.render_image_path is not None:
+            underlay = underlay.model_copy(update={"render_image_path": str(render_png)})
+        elif render_png is not None:
+            print(
+                f"Ostrzeżenie: flaga --render-png została zignorowana dla podkładu formatu '{underlay.source_format.value}'.",
+                file=sys.stderr,
+            )
+        save_underlay_json(underlay, output_path)
+        if staged_png is not None and render_png is not None and staged_png.exists():
+            staged_png.replace(render_png)
+    except (UnderlayImportError, CalibrationError, ValueError, OSError) as exc:
+        print(f"Błąd importu podkładu: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if staged_png is not None and staged_png.exists():
+            staged_png.unlink(missing_ok=True)
+
+    print(f"Zaimportowano podkład archiwalny '{underlay.id}' -> {output_path}")
+    print(
+        f"  - format: {underlay.source_format.value}, przestrzeń: {underlay.coordinate_space.value}, "
+        f"wymiary: {format_pl_number(underlay.width_units, 1)} x {format_pl_number(underlay.height_units, 1)}"
+    )
+    print(f"  - SHA-256: {underlay.source_sha256}")
+    if underlay.render_image_path:
+        print(f"  - obraz podkładu: {underlay.render_image_path}")
+    if underlay.calibration is not None:
+        print(
+            f"  - wstępna skala: {underlay.calibration.meters_per_unit:.8f} m/jedn. "
+            f"(status: {underlay.calibration.status.value})"
+        )
+    else:
+        print("  - skala: brak (wymagana kalibracja 2-punktowa)")
+    for note in underlay.notes:
+        print(f"  - INFO: {note}")
+    return 0
+
+
+def _cmd_calibrate(args: argparse.Namespace) -> int:
+    underlay_path = Path(args.underlay_json)
+    cal_input_path = Path(args.calibration_json)
+    output_path = Path(args.output)
+
+    try:
+        underlay = load_underlay_json(underlay_path)
+        cal_input = load_calibration_input_json(cal_input_path)
+        calibrated = calibrate_underlay(underlay, cal_input)
+        save_underlay_json(calibrated, output_path)
+    except (
+        OSError,
+        json.JSONDecodeError,
+        ValidationError,
+        CalibrationError,
+        ValueError,
+    ) as exc:
+        print(f"Błąd kalibracji podkładu: {exc}", file=sys.stderr)
+        return 1
+
+    cal = calibrated.calibration
+    assert cal is not None
+    print(f"Skalibrowano podkład '{calibrated.id}' -> {output_path}")
+    print(
+        f"  - skala: {cal.meters_per_unit:.8f} m/jedn., obrót: {format_pl_number(cal.rotation_deg, 2)}°, "
+        f"odwrócenie osi Y: {'tak' if cal.y_axis_inverted else 'nie'}"
+    )
+    print(f"  - status kalibracji: {cal.status.value}")
+    if cal.control_checks:
+        for chk in cal.control_checks:
+            state_lbl = "OK" if chk.within_tolerance else "PRZEKROCZONA TOLERANCJA"
+            print(
+                f"  - pomiar kontrolny '{chk.measurement_id}': "
+                f"{format_pl_number(chk.calibrated_distance_m, 3)} m vs {format_pl_number(chk.expected_distance_m, 3)} m "
+                f"(Δ={format_pl_number(chk.discrepancy_m * 1000.0, 1)} mm, {format_pl_number(chk.discrepancy_pct, 2)}% – {state_lbl})"
+            )
+    else:
+        print("  - UWAGA: brak pomiarów kontrolnych – status pozostaje UNVERIFIED.")
+    if cal.anisotropy_suspected and cal.anisotropy_ratio is not None:
+        pct = (cal.anisotropy_ratio - 1.0) * 100.0
+        print(
+            f"  - OSTRZEŻENIE: podejrzenie anizotropii/skurczu skanu (~{format_pl_number(pct, 2)}%). "
+            f"Zachowano rzeczywiste kąty bez rozciągania osi."
+        )
+    return 0
+
+
+def _cmd_vectorize(args: argparse.Namespace) -> int:
+    spec_path = Path(args.spec_json)
+    output_path = Path(args.output)
+    overlay_svg_path = Path(args.overlay_svg) if args.overlay_svg else None
+
+    try:
+        spec = load_vectorization_input_json(spec_path)
+        apartment = vectorize_from_underlay(spec, base_dir=spec_path.parent)
+    except (
+        OSError,
+        json.JSONDecodeError,
+        ValidationError,
+        VectorizationError,
+        CalibrationError,
+        ValueError,
+    ) as exc:
+        print(f"Błąd wektoryzacji podkładu: {exc}", file=sys.stderr)
+        return 1
+
+    report = validate_apartment(apartment)
+    if not report.is_valid:
+        print("Wektoryzacja zablokowana: wynikowy model zawiera błędy walidacji.", file=sys.stderr)
+        _print_validation_summary(report, file=sys.stderr)
+        return 1
+
+    if output_path.is_dir():
+        print(f"Błąd wektoryzacji podkładu: ścieżka wyjściowa '{output_path}' jest katalogiem.", file=sys.stderr)
+        return 1
+    if overlay_svg_path is not None and overlay_svg_path.is_dir():
+        print(f"Błąd wektoryzacji podkładu: ścieżka '--overlay-svg' ('{overlay_svg_path}') jest katalogiem.", file=sys.stderr)
+        return 1
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_json = output_path.with_name(f".{output_path.name}.tmp")
+    tmp_svg: Path | None = None
+    payload = json.dumps(
+        apartment.model_dump(mode="json"),
+        ensure_ascii=False,
+        indent=2,
+        allow_nan=False,
+    )
+    try:
+        tmp_json.write_text(payload + "\n", encoding="utf-8")
+        if overlay_svg_path is not None:
+            overlay_svg_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_svg = overlay_svg_path.with_name(f".{overlay_svg_path.name}.stage.svg")
+            export_underlay_overlay_svg(
+                apartment,
+                tmp_svg,
+                base_dir=spec_path.parent,
+                embed_image=True,
+            )
+        tmp_json.replace(output_path)
+        if tmp_svg is not None and overlay_svg_path is not None and tmp_svg.exists():
+            tmp_svg.replace(overlay_svg_path)
+    except (SvgVerificationError, ExportBlockedError, DxfImportError, ValueError, OSError) as exc:
+        print(f"Błąd zapisu wyników wektoryzacji: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if tmp_json.exists():
+            tmp_json.unlink(missing_ok=True)
+        if tmp_svg is not None and tmp_svg.exists():
+            tmp_svg.unlink(missing_ok=True)
+
+    print(f"Zwektoryzowano model mieszkania ({apartment.state.value}, schema {apartment.schema_version}) -> {output_path}")
+    print(f"  - pokoje: {len(apartment.rooms)}, narożniki: {len(apartment.vertices)}, ściany: {len(apartment.walls)}, otwory: {len(apartment.openings)}")
+    if overlay_svg_path is not None:
+        print(f"  - podgląd weryfikacyjny overlay SVG: {overlay_svg_path}")
+    print(f"Walidacja: {report.status.polish_label}")
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    host = str(args.host).strip().lower()
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print(
+            f"BŁĄD BEZPIECZEŃSTWA: Serwer Scan2Plan AI może wiązać się wyłącznie z interfejsem "
+            f"lokalnym (127.0.0.1, localhost lub ::1). Odrzucono --host '{args.host}'.",
+            file=sys.stderr,
+        )
+        return 1
+
+    port = int(args.port)
+    if port < 1 or port > 65535:
+        print(f"BŁĄD: Nieprawidłowy numer portu: {port} (dozwolony zakres 1..65535).", file=sys.stderr)
+        return 1
+
+    workspace = Path(args.workspace)
+    if not workspace.exists() or not workspace.is_dir():
+        print(
+            f"BŁĄD: Katalog roboczy (--workspace) nie istnieje lub nie jest katalogiem: '{workspace}'.",
+            file=sys.stderr,
+        )
+        return 1
+
+    frontend_dist: Path | None = None
+    if args.frontend_dist is not None:
+        frontend_dist = Path(args.frontend_dist)
+        if not frontend_dist.exists() or not frontend_dist.is_dir():
+            print(
+                f"BŁĄD: Katalog --frontend-dist nie istnieje lub nie jest katalogiem: '{frontend_dist}'.",
+                file=sys.stderr,
+            )
+            return 1
+
+    try:
+        import uvicorn
+        from scan2plan.api import create_app
+    except ImportError as exc:
+        print(
+            f"BŁĄD: Brak opcjonalnych zależności serwera [web] (FastAPI / Uvicorn): {exc}. "
+            f"Zainstaluj: pip install -e '.[web]'.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        app = create_app(
+            workspace=workspace,
+            port=port,
+            frontend_dist=frontend_dist,
+        )
+    except Exception as exc:
+        print(f"BŁĄD inicjalizacji serwera lokalnego: {exc}", file=sys.stderr)
+        return 1
+
+    url_host = f"[{host}]" if ":" in host else host
+    print(f"Scan2Plan AI – lokalny serwer API: http://{url_host}:{port}")
+    print(f"Katalog roboczy (--workspace): {workspace.resolve()}")
+    uvicorn.run(app, host=host, port=port, log_level="info")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Create top-level CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="scan2plan",
+        description="Scan2Plan AI – deterministyczny rdzeń geometryczny i lokalny edytor (v0.4).",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    validate_parser = subparsers.add_parser(
+        "validate",
+        help="Waliduj plik JSON z modelem mieszkania (v1.0, v1.1 lub v1.2).",
+    )
+    validate_parser.add_argument("input_file", help="Ścieżka do pliku JSON modelu mieszkania.")
+    validate_parser.add_argument(
+        "--report",
+        default=None,
+        help="Opcjonalna ścieżka zapisu raportu walidacji JSON.",
+    )
+    validate_parser.set_defaults(func=_cmd_validate)
+
+    inspect_parser = subparsers.add_parser(
+        "inspect",
+        help="Wyświetl obliczone metryki geometryczne pomieszczeń (brutto i netto).",
+    )
+    inspect_parser.add_argument("input_file", help="Ścieżka do pliku JSON modelu mieszkania.")
+    inspect_parser.set_defaults(func=_cmd_inspect)
+
+    export_parser = subparsers.add_parser(
+        "export",
+        help="Wygeneruj i zweryfikuj inventory.dxf, inventory.pdf, inventory.svg oraz validation.json.",
+    )
+    export_parser.add_argument("input_file", help="Ścieżka do pliku JSON modelu mieszkania.")
+    export_parser.add_argument(
+        "--output",
+        "-o",
+        required=True,
+        help="Katalog docelowy plików wynikowych.",
+    )
+    export_parser.add_argument(
+        "--scale",
+        type=_parse_scale_arg,
+        default=None,
+        help="Skala wydruku PDF: preview (domyślnie), 1:20, 1:50 lub 1:100.",
+    )
+    export_parser.add_argument(
+        "--paper",
+        choices=("A4", "A3"),
+        default="A4",
+        help="Format arkusza PDF: A4 (domyślnie) lub A3.",
+    )
+    export_parser.add_argument(
+        "--report",
+        default=None,
+        help="Opcjonalna ścieżka zapisu raportu walidacji JSON.",
+    )
+    export_parser.add_argument(
+        "--with-underlay",
+        action="store_true",
+        help="Osadź skalibrowany podkład archiwalny i linie kalibracji w eksportowanym pliku SVG (schema 1.2).",
+    )
+    export_parser.set_defaults(func=_cmd_export)
+
+    tri_parser = subparsers.add_parser(
+        "triangulate",
+        help="Przelicz pomiary z dalmierza (długości boków + przekątne) na model mieszkania JSON.",
+    )
+    tri_parser.add_argument(
+        "measurements_file",
+        help="Ścieżka do pliku JSON z pomiarami dalmierza.",
+    )
+    tri_parser.add_argument(
+        "--output",
+        "-o",
+        required=True,
+        help="Ścieżka docelowa wygenerowanego pliku apartment.json.",
+    )
+    tri_parser.set_defaults(func=_cmd_triangulate)
+
+    imp_parser = subparsers.add_parser(
+        "import-underlay",
+        help="Zaimportuj archiwalny rzut (PDF, JPG, PNG, DXF) jako niemodyfikowany podkład referencyjny.",
+    )
+    imp_parser.add_argument("input_file", help="Ścieżka do pliku PDF, JPG, PNG lub DXF.")
+    imp_parser.add_argument("--output", "-o", required=True, help="Ścieżka wyjściowa underlay.json.")
+    imp_parser.add_argument("--id", dest="underlay_id", default=None, help="Opcjonalny identyfikator podkładu.")
+    imp_parser.add_argument("--page", type=int, default=1, help="Numer strony PDF (domyślnie 1).")
+    imp_parser.add_argument("--dpi", type=float, default=DEFAULT_PDF_DPI, help="DPI rasteryzacji PDF (72..600).")
+    imp_parser.add_argument("--render-png", default=None, help="Opcjonalna ścieżka zapisu zrasteryzowanego PNG.")
+    imp_parser.add_argument("--units", default=None, help="Jawne jednostki dla DXF (mm, cm, m, in, ft).")
+    imp_parser.add_argument("--declared-scale", type=int, default=None, help="Deklarowany mianownik skali PDF (np. 50 dla 1:50).")
+    imp_parser.add_argument("--layer", default=None, help="Opcjonalny filtr warstwy DXF.")
+    imp_parser.set_defaults(func=_cmd_import_underlay)
+
+    cal_parser = subparsers.add_parser(
+        "calibrate",
+        help="Wykonaj izotropową kalibrację 2-punktową podkładu z pomiarami kontrolnymi (cross-check).",
+    )
+    cal_parser.add_argument("underlay_json", help="Ścieżka do pliku underlay.json.")
+    cal_parser.add_argument("calibration_json", help="Ścieżka do pliku specyfikacji kalibracji JSON.")
+    cal_parser.add_argument("--output", "-o", required=True, help="Ścieżka zapisu skalibrowanego podkładu JSON.")
+    cal_parser.set_defaults(func=_cmd_calibrate)
+
+    vec_parser = subparsers.add_parser(
+        "vectorize",
+        help="Przekształć ręcznie odczytane punkty z podkładu w zwalidowany model Apartment JSON (schema 1.2).",
+    )
+    vec_parser.add_argument("spec_json", help="Ścieżka do pliku specyfikacji wektoryzacji JSON.")
+    vec_parser.add_argument("--output", "-o", required=True, help="Ścieżka docelowa apartment.json.")
+    vec_parser.add_argument("--overlay-svg", default=None, help="Opcjonalna ścieżka weryfikacyjnego pliku overlay.svg.")
+    vec_parser.set_defaults(func=_cmd_vectorize)
+
+    serve_parser = subparsers.add_parser(
+        "serve",
+        help="Uruchom lokalny serwer FastAPI edytora (wyłącznie interfejs loopback 127.0.0.1).",
+    )
+    serve_parser.add_argument(
+        "--workspace",
+        required=True,
+        help="Katalog roboczy z projektami JSON (dostęp plikowy ograniczony wyłącznie do tego katalogu).",
+    )
+    serve_parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Adres bindowania (domyślnie i wyłącznie loopback: 127.0.0.1, localhost lub ::1).",
+    )
+    serve_parser.add_argument(
+        "--port",
+        type=int,
+        default=8000,
+        help="Port HTTP lokalnego serwera (domyślnie 8000).",
+    )
+    serve_parser.add_argument(
+        "--frontend-dist",
+        default=None,
+        help="Opcjonalna ścieżka do zbudowanego katalogu frontend/dist.",
+    )
+    serve_parser.set_defaults(func=_cmd_serve)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Entry point for `python -m scan2plan` and `scan2plan` console script."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

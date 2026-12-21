@@ -1,0 +1,77 @@
+{
+  "schema_version": "1.0",
+  "project_id": "DEMO-KAMIENICA-003",
+  "name": "Mieszkanie demonstracyjne – stara kamienica (kąt 83°)",
+  "units": "m",
+  "state": "observed",
+  "vertices": [
+    {
+      "id": "v1",
+      "x": 0.0,
+      "y": 0.0,
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "v2",
+      "x": 4.5,
+      "y": 0.0,
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "v3",
+      "x": 4.85,
+      "y": 3.05,
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "v4",
+      "x": 0.38998189889647194,
+      "y": 3.1761476852522304,
+      "source": "laser_measurement",
+      "status": "measured"
+    }
+  ],
+  "boundary_segments": [
+    {
+      "id": "seg_001",
+      "start_vertex_id": "v1",
+      "end_vertex_id": "v2",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_002",
+      "start_vertex_id": "v2",
+      "end_vertex_id": "v3",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_003",
+      "start_vertex_id": "v3",
+      "end_vertex_id": "v4",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_004",
+      "start_vertex_id": "v4",
+      "end_vertex_id": "v1",
+      "structural_type": "unknown",
+      "thickness_m": null
+    }
+  ],
+  "rooms": [
+    {
+      "id": "room_irr_001",
+      "name": "Sypialnia (kamienica)",
+      "vertex_ids": ["v1", "v2", "v3", "v4"],
+      "height_m": 3.1,
+      "height_source": "laser_measurement",
+      "height_status": "measured"
+    }
+  ]
+}

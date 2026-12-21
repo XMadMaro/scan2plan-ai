@@ -1,0 +1,71 @@
+# ROADMAP.md – Scan2Plan AI
+
+Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — ukończono **TASK 004A–004D**; następny etap: **v0.5 – Audio and AI**).
+
+## v0.1 – Geometry Core `[UKOŃCZONY – REVIEW]`
+- Python 3.12, Pydantic v2, JSON, Shapely.
+- Walidacja geometrii pojedynczego pomieszczenia i spójności danych.
+- Deterministyczne obliczenia (długości, powierzchnia, obwód, kubatura, powierzchnia ścian brutto, punkty wzdłuż odcinków).
+- Podstawowy eksport DXF (`ezdxf`, R2010, mm) z weryfikacją i audytem.
+- Poglądowy wektorowy PDF z polskimi znakami i weryfikacją (`pypdf`).
+- CLI (`validate`, `inspect`, `export`) oraz testy `pytest` + `Hypothesis`.
+
+## v0.2 – Architectural Geometry `[UKOŃCZONY – REVIEW]`
+- Wiele pomieszczeń z kontrolą braku nakładania.
+- Fizyczne ściany o niezerowej grubości (`room_boundary`, `wall_face`, `wall_axis`, `wall_geometry`).
+- Drzwi, okna, otwory oraz powierzchnia ścian brutto i netto.
+- Wymiarowanie i symbole CAD (warstwy `A-DOOR`, `A-WINDOW`, `A-DIMENSIONS`).
+- Eksport wektorowy SVG ze stabilnymi atrybutami `data-*-id`.
+- Eksport PDF w rzeczywistej skali (1:20, 1:50, 1:100) z podziałką liniową i ochroną przed przepełnieniem arkusza.
+- Moduł triangulacji pomiarów z dalmierza (długości boków + przekątne -> współrzędne `(x, y)`).
+
+## v0.3 – Archived Floor Plans `[ZATWIERDZONY]`
+- Import PDF, JPG, PNG, DXF.
+- Kalibracja skali i pomiary kontrolne.
+- Ręczna wektoryzacja z archiwalnym rzutem jako podkład.
+
+## v0.4 – Interactive Editor `[ZATWIERDZONY – 0.4.0]`
+- **004A `[ZATWIERDZONY]`**: Deterministyczny silnik edycji (`edit_operations.py`, `editor.py`, `edit_history.py`, `scene.py`), 11 typowanych operacji, podgląd konsekwencji, ochrona `APPROVED`, rewizje monotoniczne, `Undo/Redo`, `SceneDTO`.
+- **004B `[ZATWIERDZONY]`**: Lokalny backend FastAPI (`workspace.py`, `api.py`, CLI `serve` wyłącznie na loopback `127.0.0.1`/`localhost`/`::1`, `--workspace`), 16 endpointów `/api/*`, ochrona Host/Origin/Referer/CORP/CSRF, kontrola ścieżek i pętli symlinków, wykrywanie zewnętrznych zmian pliku, zapis atomowy, eksport DXF/PDF/SVG/JSON.
+- **004C `[ZATWIERDZONY]`**: Frontend `frontend/` (React 19 + TypeScript `strict` + Vite 6 + Tailwind CSS v4 + lokalne prymitywy w konwencji shadcn/ui + Lucide + natywny `<svg>` z `data-*-id`), działanie 100% offline po buildzie, układ 4-panelowy, formularze 11 operacji z obsługą `,`/`.`, wyrównana nakładka `proposed_scene`, `Undo/Redo`, skróty klawiaturowe, ochrona niezapisanych zmian i `EXTERNAL_FILE_CONFLICT`.
+- **004D `[ZATWIERDZONY]`**: Kreator nowego projektu (`draft.py`, oddzielony `Draft` od `Apartment`): Prostokąt / Nieregularny / Dalmierz (triangulacja) / Podkład archiwalny (import PDF·PNG·JPG·DXF → kalibracja 2-punktowa + pomiary kontrolne → obrys wielu pokoi, przyciąganie opcjonalne i domyślnie wyłączone), upload JSON base64 bez `python-multipart`, obrys z podkładu zawsze `archival` + `UNVERIFIED`.
+
+## v0.5 – Audio and AI
+- Nagrania głosowe i audio z filmów.
+- Lokalna transkrypcja (`faster-whisper`) i lokalny LLM (Ollama / `llama.cpp`).
+- Structured JSON, powiązanie wypowiedzi z elementami, propozycje operacji i zatwierdzanie przez użytkownika.
+
+## v0.6 – Automatic Documentation
+- Karta lokalu, opis techniczny (DOCX), dokumentacja fotograficzna (PDF).
+- Zestawienia powierzchni (XLSX), protokoły, paczka ZIP.
+
+## v0.7 – Differential Inventory
+- Porównanie stanów (`archival`, `observed`, `proposed`, `as_built`).
+- Rzut wyburzeń, rzut nowych elementów, raport różnic i historia zmian.
+
+## v0.8 – Property Management
+- SQLite, budynki, lokale, kartoteki, zdjęcia, dokumenty, historia inwentaryzacji i wyszukiwanie.
+
+## v0.9 – Quantity Takeoff
+- Powierzchnie podłóg, sufitów i ścian netto (po odjęciu otworów).
+- Zestawienia materiałów (tynki, malowanie, płytki, listwy, rozbiórki) i przedmiary XLSX.
+
+## v1.0 – Business Pilot
+- Testy na rzeczywistych mieszkaniach z udziałem architekta i inspektora.
+- Pomiar dokładności, czasu pracy, oszczędności i raport pilotażowy.
+
+## v1.1 – Apple RoomPlan
+- SwiftUI, LiDAR, RoomPlan, ARKit, import skanu z pomiarami kontrolnymi.
+
+## v1.2 – Android and non-LiDAR devices
+- Kotlin, CameraX, ARCore, wskazywanie narożników, łączenie pomieszczeń, dalmierze Bluetooth.
+
+## v2.0 – Experimental Video Reconstruction
+- OpenCV, Open3D, COLMAP (SfM / Visual SLAM / estymacja głębi z MP4) – moduł badawczo-rozwojowy.
+
+## v2.1 – Desktop and Enterprise
+- Ocena Tauri 2, tryb offline, PostgreSQL, wielostanowiskowość, uprawnienia, audyt, wdrożenia on-premise.
+
+## v3.0 – Shared Geometry and BIM
+- Ocena Rust + WebAssembly + PyO3 (współdzielony silnik geometryczny).
+- IFC (`IfcOpenShell`), BIM, Three.js, cyfrowy model budynków.

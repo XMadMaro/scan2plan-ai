@@ -1,0 +1,22 @@
+{
+  "project_id": "DEMO-TRI-006",
+  "apartment_name": "Pomiar dalmierzem – pokój w kamienicy (kąt 83°)",
+  "room_id": "room_kamienica",
+  "room_name": "Pokój z dalmierza (83°)",
+  "side_lengths_m": [4.5, 3.07001628660175, 4.461801732558902, 3.2],
+  "diagonals": [
+    {
+      "from_vertex_index": 0,
+      "to_vertex_index": 2,
+      "length_m": 5.729310604252487
+    },
+    {
+      "from_vertex_index": 1,
+      "to_vertex_index": 3,
+      "length_m": 5.1942432470892
+    }
+  ],
+  "height_m": 3.1,
+  "source": "laser_measurement",
+  "check_tolerance_m": 0.01
+}

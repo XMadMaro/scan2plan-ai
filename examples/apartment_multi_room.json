@@ -1,0 +1,158 @@
+{
+  "schema_version": "1.1",
+  "project_id": "DEMO-MULTI-005",
+  "name": "Mieszkanie dwupomieszczeniowe – wspólna ściana 15 cm, drzwi i okna",
+  "units": "m",
+  "state": "observed",
+  "vertices": [
+    {"id": "v1", "x": 0.0, "y": 0.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v2", "x": 4.0, "y": 0.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v3", "x": 4.0, "y": 3.2, "source": "laser_measurement", "status": "measured"},
+    {"id": "v4", "x": 0.0, "y": 3.2, "source": "laser_measurement", "status": "measured"},
+    {"id": "v5", "x": 4.15, "y": 0.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v6", "x": 7.15, "y": 0.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v7", "x": 7.15, "y": 3.2, "source": "laser_measurement", "status": "measured"},
+    {"id": "v8", "x": 4.15, "y": 3.2, "source": "laser_measurement", "status": "measured"}
+  ],
+  "boundary_segments": [
+    {"id": "seg_s_south", "start_vertex_id": "v1", "end_vertex_id": "v2", "status": "measured"},
+    {"id": "seg_s_east", "start_vertex_id": "v2", "end_vertex_id": "v3", "status": "measured"},
+    {"id": "seg_s_north", "start_vertex_id": "v3", "end_vertex_id": "v4", "status": "measured"},
+    {"id": "seg_s_west", "start_vertex_id": "v4", "end_vertex_id": "v1", "status": "measured"},
+    {"id": "seg_k_south", "start_vertex_id": "v5", "end_vertex_id": "v6", "status": "measured"},
+    {"id": "seg_k_east", "start_vertex_id": "v6", "end_vertex_id": "v7", "status": "measured"},
+    {"id": "seg_k_north", "start_vertex_id": "v7", "end_vertex_id": "v8", "status": "measured"},
+    {"id": "seg_k_west", "start_vertex_id": "v8", "end_vertex_id": "v5", "status": "measured"}
+  ],
+  "rooms": [
+    {
+      "id": "room_salon",
+      "name": "Salon",
+      "vertex_ids": ["v1", "v2", "v3", "v4"],
+      "height_m": 2.9,
+      "height_source": "laser_measurement",
+      "height_status": "measured"
+    },
+    {
+      "id": "room_kuchnia",
+      "name": "Kuchnia",
+      "vertex_ids": ["v5", "v6", "v7", "v8"],
+      "height_m": 2.9,
+      "height_source": "laser_measurement",
+      "height_status": "measured"
+    }
+  ],
+  "walls": [
+    {
+      "id": "wall_shared_001",
+      "face_segment_ids": ["seg_s_east", "seg_k_west"],
+      "thickness_m": 0.15,
+      "structural_type": "partition",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_ext_south_salon",
+      "face_segment_ids": ["seg_s_south"],
+      "thickness_m": 0.38,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_ext_west_salon",
+      "face_segment_ids": ["seg_s_west"],
+      "thickness_m": 0.38,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_ext_north_salon",
+      "face_segment_ids": ["seg_s_north"],
+      "thickness_m": 0.38,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_ext_south_kuchnia",
+      "face_segment_ids": ["seg_k_south"],
+      "thickness_m": 0.38,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_ext_east_kuchnia",
+      "face_segment_ids": ["seg_k_east"],
+      "thickness_m": 0.38,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_ext_north_kuchnia",
+      "face_segment_ids": ["seg_k_north"],
+      "thickness_m": 0.38,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    }
+  ],
+  "openings": [
+    {
+      "id": "door_entry",
+      "opening_type": "door",
+      "segment_id": "seg_s_south",
+      "reference_vertex_id": "v1",
+      "distance_from_ref_m": 0.8,
+      "width_m": 0.9,
+      "height_m": 2.05,
+      "swing_direction": "inward_left",
+      "wall_id": "wall_ext_south_salon",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "door_salon_kuchnia",
+      "opening_type": "door",
+      "segment_id": "seg_s_east",
+      "reference_vertex_id": "v2",
+      "distance_from_ref_m": 1.1,
+      "width_m": 0.9,
+      "height_m": 2.05,
+      "swing_direction": "inward_right",
+      "wall_id": "wall_shared_001",
+      "connects_room_ids": ["room_salon", "room_kuchnia"],
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "window_salon",
+      "opening_type": "window",
+      "segment_id": "seg_s_north",
+      "reference_vertex_id": "v4",
+      "distance_from_ref_m": 1.25,
+      "width_m": 1.5,
+      "height_m": 1.5,
+      "sill_height_m": 0.85,
+      "wall_id": "wall_ext_north_salon",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "window_kuchnia",
+      "opening_type": "window",
+      "segment_id": "seg_k_north",
+      "reference_vertex_id": "v8",
+      "distance_from_ref_m": 0.9,
+      "width_m": 1.2,
+      "height_m": 1.4,
+      "sill_height_m": 0.9,
+      "wall_id": "wall_ext_north_kuchnia",
+      "source": "laser_measurement",
+      "status": "measured"
+    }
+  ]
+}

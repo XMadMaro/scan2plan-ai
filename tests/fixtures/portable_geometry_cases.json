@@ -1,0 +1,167 @@
+{
+  "description": "Portable geometry test cases for Scan2Plan AI (reusable across Python and future Rust/Wasm engines)",
+  "schema_version": "1.0",
+  "room_cases": [
+    {
+      "case_id": "test_01_rectangle_4x3",
+      "apartment": {
+        "schema_version": "1.0",
+        "project_id": "FIX-001",
+        "name": "Prostokąt 4x3",
+        "units": "m",
+        "state": "observed",
+        "vertices": [
+          {"id": "v1", "x": 0.0, "y": 0.0, "source": "manual_measurement"},
+          {"id": "v2", "x": 4.0, "y": 0.0, "source": "manual_measurement"},
+          {"id": "v3", "x": 4.0, "y": 3.0, "source": "manual_measurement"},
+          {"id": "v4", "x": 0.0, "y": 3.0, "source": "manual_measurement"}
+        ],
+        "boundary_segments": [
+          {"id": "s1", "start_vertex_id": "v1", "end_vertex_id": "v2"},
+          {"id": "s2", "start_vertex_id": "v2", "end_vertex_id": "v3"},
+          {"id": "s3", "start_vertex_id": "v3", "end_vertex_id": "v4"},
+          {"id": "s4", "start_vertex_id": "v4", "end_vertex_id": "v1"}
+        ],
+        "rooms": [
+          {"id": "r1", "name": "Salon", "vertex_ids": ["v1", "v2", "v3", "v4"], "height_m": 2.8}
+        ]
+      },
+      "expected": {
+        "is_valid": true,
+        "area_m2": 12.0,
+        "perimeter_m": 14.0,
+        "volume_m3": 33.6,
+        "gross_wall_surface_m2": 39.2
+      }
+    },
+    {
+      "case_id": "test_02_rectangle_5x4_volume",
+      "apartment": {
+        "schema_version": "1.0",
+        "project_id": "FIX-002",
+        "name": "Pokój 5x4 wys. 2.8",
+        "units": "m",
+        "state": "observed",
+        "vertices": [
+          {"id": "v1", "x": 0.0, "y": 0.0, "source": "laser_measurement"},
+          {"id": "v2", "x": 5.0, "y": 0.0, "source": "laser_measurement"},
+          {"id": "v3", "x": 5.0, "y": 4.0, "source": "laser_measurement"},
+          {"id": "v4", "x": 0.0, "y": 4.0, "source": "laser_measurement"}
+        ],
+        "boundary_segments": [
+          {"id": "s1", "start_vertex_id": "v1", "end_vertex_id": "v2"},
+          {"id": "s2", "start_vertex_id": "v2", "end_vertex_id": "v3"},
+          {"id": "s3", "start_vertex_id": "v3", "end_vertex_id": "v4"},
+          {"id": "s4", "start_vertex_id": "v4", "end_vertex_id": "v1"}
+        ],
+        "rooms": [
+          {"id": "r1", "name": "Pokój", "vertex_ids": ["v1", "v2", "v3", "v4"], "height_m": 2.8}
+        ]
+      },
+      "expected": {
+        "is_valid": true,
+        "area_m2": 20.0,
+        "perimeter_m": 18.0,
+        "volume_m3": 56.0,
+        "gross_wall_surface_m2": 50.4
+      }
+    },
+    {
+      "case_id": "test_06_l_shape",
+      "apartment": {
+        "schema_version": "1.0",
+        "project_id": "FIX-006",
+        "name": "Pomieszczenie L",
+        "units": "m",
+        "state": "observed",
+        "vertices": [
+          {"id": "v1", "x": 0.0, "y": 0.0},
+          {"id": "v2", "x": 5.0, "y": 0.0},
+          {"id": "v3", "x": 5.0, "y": 2.0},
+          {"id": "v4", "x": 3.0, "y": 2.0},
+          {"id": "v5", "x": 3.0, "y": 4.0},
+          {"id": "v6", "x": 0.0, "y": 4.0}
+        ],
+        "boundary_segments": [
+          {"id": "s1", "start_vertex_id": "v1", "end_vertex_id": "v2"},
+          {"id": "s2", "start_vertex_id": "v2", "end_vertex_id": "v3"},
+          {"id": "s3", "start_vertex_id": "v3", "end_vertex_id": "v4"},
+          {"id": "s4", "start_vertex_id": "v4", "end_vertex_id": "v5"},
+          {"id": "s5", "start_vertex_id": "v5", "end_vertex_id": "v6"},
+          {"id": "s6", "start_vertex_id": "v6", "end_vertex_id": "v1"}
+        ],
+        "rooms": [
+          {"id": "r1", "name": "Kuchnia z jadalnią", "vertex_ids": ["v1", "v2", "v3", "v4", "v5", "v6"], "height_m": null}
+        ]
+      },
+      "expected": {
+        "is_valid": true,
+        "area_m2": 16.0,
+        "perimeter_m": 18.0,
+        "volume_m3": null,
+        "gross_wall_surface_m2": null
+      }
+    },
+    {
+      "case_id": "test_09_missing_height",
+      "apartment": {
+        "schema_version": "1.0",
+        "project_id": "FIX-009",
+        "name": "Brak wysokości",
+        "units": "m",
+        "state": "observed",
+        "vertices": [
+          {"id": "v1", "x": 0.0, "y": 0.0},
+          {"id": "v2", "x": 3.0, "y": 0.0},
+          {"id": "v3", "x": 3.0, "y": 2.0},
+          {"id": "v4", "x": 0.0, "y": 2.0}
+        ],
+        "boundary_segments": [
+          {"id": "s1", "start_vertex_id": "v1", "end_vertex_id": "v2"},
+          {"id": "s2", "start_vertex_id": "v2", "end_vertex_id": "v3"},
+          {"id": "s3", "start_vertex_id": "v3", "end_vertex_id": "v4"},
+          {"id": "s4", "start_vertex_id": "v4", "end_vertex_id": "v1"}
+        ],
+        "rooms": [
+          {"id": "r1", "name": "Łazienka", "vertex_ids": ["v1", "v2", "v3", "v4"], "height_m": null}
+        ]
+      },
+      "expected": {
+        "is_valid": true,
+        "area_m2": 6.0,
+        "perimeter_m": 10.0,
+        "volume_m3": null,
+        "gross_wall_surface_m2": null
+      }
+    }
+  ],
+  "segment_point_cases": [
+    {
+      "case_id": "test_03_from_start",
+      "start": [0.0, 0.0],
+      "end": [4.0, 0.0],
+      "distance_m": 1.5,
+      "from_end": false,
+      "expected_length_m": 4.0,
+      "expected_point": [1.5, 0.0]
+    },
+    {
+      "case_id": "test_03_from_end",
+      "start": [0.0, 0.0],
+      "end": [4.0, 0.0],
+      "distance_m": 1.5,
+      "from_end": true,
+      "expected_length_m": 4.0,
+      "expected_point": [2.5, 0.0]
+    },
+    {
+      "case_id": "test_05_diagonal_3_4_5",
+      "start": [0.0, 0.0],
+      "end": [3.0, 4.0],
+      "distance_m": 2.5,
+      "from_end": false,
+      "expected_length_m": 5.0,
+      "expected_point": [1.5, 2.0]
+    }
+  ]
+}

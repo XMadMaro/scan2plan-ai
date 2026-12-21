@@ -1,0 +1,105 @@
+{
+  "schema_version": "1.0",
+  "project_id": "DEMO-L-002",
+  "name": "Mieszkanie demonstracyjne – układ L",
+  "units": "m",
+  "state": "observed",
+  "vertices": [
+    {
+      "id": "v1",
+      "x": 0.0,
+      "y": 0.0,
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "v2",
+      "x": 5.0,
+      "y": 0.0,
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "v3",
+      "x": 5.0,
+      "y": 2.0,
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "v4",
+      "x": 3.0,
+      "y": 2.0,
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "v5",
+      "x": 3.0,
+      "y": 4.0,
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "v6",
+      "x": 0.0,
+      "y": 4.0,
+      "source": "laser_measurement",
+      "status": "measured"
+    }
+  ],
+  "boundary_segments": [
+    {
+      "id": "seg_001",
+      "start_vertex_id": "v1",
+      "end_vertex_id": "v2",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_002",
+      "start_vertex_id": "v2",
+      "end_vertex_id": "v3",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_003",
+      "start_vertex_id": "v3",
+      "end_vertex_id": "v4",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_004",
+      "start_vertex_id": "v4",
+      "end_vertex_id": "v5",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_005",
+      "start_vertex_id": "v5",
+      "end_vertex_id": "v6",
+      "structural_type": "unknown",
+      "thickness_m": null
+    },
+    {
+      "id": "seg_006",
+      "start_vertex_id": "v6",
+      "end_vertex_id": "v1",
+      "structural_type": "unknown",
+      "thickness_m": null
+    }
+  ],
+  "rooms": [
+    {
+      "id": "room_l_001",
+      "name": "Pokój dzienny z aneksem",
+      "vertex_ids": ["v1", "v2", "v3", "v4", "v5", "v6"],
+      "height_m": 2.75,
+      "height_source": "laser_measurement",
+      "height_status": "measured"
+    }
+  ]
+}

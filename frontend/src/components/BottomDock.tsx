@@ -1,0 +1,428 @@
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Info,
+  Lock,
+  ShieldAlert,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Tabs, type TabItem } from "@/components/ui/tabs";
+import {
+  SEVERITY_LABELS,
+  operationTypeLabel,
+  severityBadgeVariant,
+} from "@/lib/labels";
+import { formatPlNumber, formatSignedPlNumber } from "@/lib/numbers";
+import type {
+  EditImpactPreview,
+  HistoryEntry,
+  SceneDTO,
+  SelectedEntity,
+} from "@/types/api";
+
+export type BottomTabId = "validation" | "missing" | "preview" | "history";
+
+interface MissingMeasurementItem {
+  id: string;
+  label: string;
+  detail: string;
+  entity: SelectedEntity;
+}
+
+interface BottomDockProps {
+  activeTab: BottomTabId;
+  onTabChange: (tab: BottomTabId) => void;
+  scene: SceneDTO | null;
+  preview: EditImpactPreview | null;
+  history: HistoryEntry[];
+  redoHistory: HistoryEntry[];
+  busy: boolean;
+  onSelectEntity: (entity: SelectedEntity) => void;
+  onJumpToElementId: (elementId: string) => void;
+  onCancelPreview: () => void;
+  onApplyPreview: () => void;
+}
+
+function collectMissingMeasurements(scene: SceneDTO): MissingMeasurementItem[] {
+  const items: MissingMeasurementItem[] = [];
+  for (const room of scene.rooms) {
+    if (room.height_m === null) {
+      items.push({
+        id: `miss-rh-${room.id}`,
+        label: `Brak wysokości pomieszczenia „${room.name}”`,
+        detail: "Kubatura i powierzchnia ścian brutto pozostają nieokreślone (null).",
+        entity: { kind: "room", id: room.id },
+      });
+    }
+  }
+  for (const wall of scene.walls) {
+    if (wall.thickness_m === null) {
+      items.push({
+        id: `miss-wt-${wall.id}`,
+        label: `Brak grubości ściany ${wall.id}`,
+        detail: "Uzupełnij pomiar grubości lub pozostaw nieokreśloną.",
+        entity: { kind: "wall", id: wall.id },
+      });
+    }
+    if (wall.structural_type === "unknown") {
+      items.push({
+        id: `miss-ws-${wall.id}`,
+        label: `Nieznana funkcja konstrukcyjna ściany ${wall.id}`,
+        detail: "Wymaga weryfikacji specjalistycznej przed robotami konstrukcyjnymi.",
+        entity: { kind: "wall", id: wall.id },
+      });
+    }
+  }
+  for (const op of scene.openings) {
+    if (op.height_m === null) {
+      items.push({
+        id: `miss-oh-${op.id}`,
+        label: `Brak wysokości otworu ${op.id}`,
+        detail: "Powierzchnia ścian netto nie jest obliczana bez wysokości otworu.",
+        entity: { kind: "opening", id: op.id },
+      });
+    }
+  }
+  for (const seg of scene.segments) {
+    if (seg.status === "unverified" || seg.status === "unknown" || seg.status === "estimated") {
+      items.push({
+        id: `miss-ss-${seg.id}`,
+        label: `Niezweryfikowany odcinek ${seg.id}`,
+        detail: `Długość ${seg.length_label_pl} wymaga potwierdzenia pomiarowego.`,
+        entity: { kind: "segment", id: seg.id },
+      });
+    }
+  }
+  return items;
+}
+
+export function BottomDock({
+  activeTab,
+  onTabChange,
+  scene,
+  preview,
+  history,
+  redoHistory,
+  busy,
+  onSelectEntity,
+  onJumpToElementId,
+  onCancelPreview,
+  onApplyPreview,
+}: BottomDockProps) {
+  const issues = scene?.validation.issues ?? [];
+  const missing = scene ? collectMissingMeasurements(scene) : [];
+
+  const tabs: TabItem<BottomTabId>[] = [
+    {
+      id: "validation",
+      label: "Walidacja",
+      badge: issues.length > 0 ? issues.length : undefined,
+      badgeVariant: (scene?.validation.error_count ?? 0) > 0 ? "danger" : "warning",
+    },
+    {
+      id: "missing",
+      label: "Brakujące pomiary",
+      badge: missing.length > 0 ? missing.length : undefined,
+      badgeVariant: "warning",
+    },
+    {
+      id: "preview",
+      label: "Podgląd zmian",
+      badge: preview ? (preview.can_apply ? "OK" : "Blok.") : undefined,
+      badgeVariant: preview ? (preview.can_apply ? "default" : "danger") : undefined,
+    },
+    {
+      id: "history",
+      label: "Historia",
+      badge: history.length + redoHistory.length > 0 ? history.length : undefined,
+    },
+  ];
+
+  return (
+    <section className="flex h-48 shrink-0 flex-col border-t border-slate-300 bg-white">
+      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-100 px-2">
+        <Tabs items={tabs} value={activeTab} onValueChange={onTabChange} />
+        {preview && activeTab === "preview" && (
+          <div className="flex items-center gap-1.5 py-1">
+            <Button variant="secondary" size="sm" onClick={onCancelPreview} disabled={busy}>
+              Anuluj
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              data-testid="apply-preview-btn"
+              onClick={onApplyPreview}
+              disabled={!preview.can_apply || busy}
+            >
+              Zatwierdź zmianę
+            </Button>
+          </div>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-3 py-2 text-xs">
+        {activeTab === "validation" && (
+          <div className="space-y-1">
+            {issues.length === 0 ? (
+              <div className="flex items-center gap-2 text-emerald-700 py-2">
+                <CheckCircle2 className="h-4 w-4" />
+                <span>Brak błędów i ostrzeżeń walidacji.</span>
+              </div>
+            ) : (
+              issues.map((issue, idx) => (
+                <button
+                  key={`${issue.code}-${issue.affected_element_id ?? "none"}-${idx}`}
+                  type="button"
+                  onClick={() => {
+                    if (issue.affected_element_id) onJumpToElementId(issue.affected_element_id);
+                  }}
+                  disabled={!issue.affected_element_id}
+                  className="flex w-full items-start gap-2 rounded border border-slate-200 px-2.5 py-1.5 text-left hover:bg-slate-50 disabled:cursor-default cursor-pointer"
+                >
+                  {issue.severity === "ERROR" ? (
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                  ) : issue.severity === "WARNING" ? (
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  ) : (
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant={severityBadgeVariant(issue.severity)}>
+                        {SEVERITY_LABELS[issue.severity]}
+                      </Badge>
+                      <span className="font-mono text-[10px] text-slate-500">{issue.code}</span>
+                      {issue.affected_element_id && (
+                        <span className="font-mono text-[10px] font-semibold text-blue-700 underline decoration-blue-300">
+                          {issue.affected_element_id}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-800">{issue.message}</p>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+
+        {activeTab === "missing" && (
+          <div className="space-y-1">
+            {missing.length === 0 ? (
+              <p className="text-slate-500 py-2">
+                Wszystkie podstawowe wymiary i statusy są uzupełnione.
+              </p>
+            ) : (
+              missing.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectEntity(item.entity)}
+                  className="flex w-full items-start justify-between gap-2 rounded border border-amber-200/80 bg-amber-50/40 px-2.5 py-1.5 text-left hover:bg-amber-50 cursor-pointer"
+                >
+                  <div>
+                    <div className="text-[11px] font-semibold text-slate-900">{item.label}</div>
+                    <div className="text-[11px] text-slate-600">{item.detail}</div>
+                  </div>
+                  <span className="font-mono text-[10px] text-blue-700 shrink-0">{item.entity.id}</span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+
+        {activeTab === "preview" && (
+          <div>
+            {!preview ? (
+              <p className="text-slate-500 py-2">
+                Zmień parametr w panelu właściwości i kliknij <strong>Podgląd zmiany</strong>, aby
+                zobaczyć konsekwencje przed zatwierdzeniem.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-900">
+                        {operationTypeLabel(preview.operation_type)}
+                      </span>
+                      <Badge variant={preview.can_apply ? "success" : "danger"}>
+                        {preview.can_apply ? "Gotowe do zatwierdzenia" : "Zablokowane"}
+                      </Badge>
+                      <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                        rewizja bazowa r{preview.base_revision}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-700">{preview.operation_summary_pl}</p>
+                  </div>
+                </div>
+
+                {preview.blocking_reasons_pl.length > 0 && (
+                  <div className="rounded border border-red-300 bg-red-50 px-2.5 py-1.5 space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-red-900">
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                      Przyczyny blokady zatwierdzenia
+                    </div>
+                    {preview.blocking_reasons_pl.map((r, i) => (
+                      <p key={i} className="text-[11px] text-red-800">
+                        • {r}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {preview.approved_violations.length > 0 && (
+                  <div className="rounded border border-red-300 bg-red-50/70 px-2.5 py-1.5 space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-red-900">
+                      <Lock className="h-3.5 w-3.5" />
+                      Naruszone zatwierdzone elementy (wymagane osobne odblokowanie)
+                    </div>
+                    {preview.approved_violations.map((av, i) => (
+                      <p key={i} className="text-[11px] text-red-800">
+                        • {av.message_pl}{" "}
+                        <span className="font-mono text-[10px]">
+                          ({av.element_id}
+                          {av.indirect ? ", pośrednio" : ""})
+                        </span>
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {preview.room_deltas.length > 0 && (
+                    <div className="rounded border border-slate-200 overflow-hidden">
+                      <div className="bg-slate-50 px-2 py-1 text-[10px] font-semibold uppercase text-slate-600 border-b border-slate-200">
+                        Wpływ na pomieszczenia
+                      </div>
+                      <table className="w-full text-[11px] tabular-nums">
+                        <tbody>
+                          {preview.room_deltas.map((rd) => (
+                            <tr key={rd.room_id} className="border-t border-slate-100 first:border-t-0">
+                              <td className="px-2 py-1 font-medium text-slate-800">{rd.room_name}</td>
+                              <td className="px-2 py-1 text-right text-slate-700">
+                                {rd.old_area_m2 !== null ? `${formatPlNumber(rd.old_area_m2, 2)} m²` : "brak"} →{" "}
+                                {rd.new_area_m2 !== null ? `${formatPlNumber(rd.new_area_m2, 2)} m²` : "brak"}
+                              </td>
+                              <td className="px-2 py-1 text-right font-semibold text-blue-700">
+                                {rd.delta_area_m2 !== null
+                                  ? `${formatSignedPlNumber(rd.delta_area_m2, 2)} m²`
+                                  : "—"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {preview.segment_deltas.length > 0 && (
+                    <div className="rounded border border-slate-200 overflow-hidden">
+                      <div className="bg-slate-50 px-2 py-1 text-[10px] font-semibold uppercase text-slate-600 border-b border-slate-200">
+                        Zmienione odcinki
+                      </div>
+                      <table className="w-full text-[11px] tabular-nums">
+                        <tbody>
+                          {preview.segment_deltas.map((sd) => (
+                            <tr key={sd.segment_id} className="border-t border-slate-100 first:border-t-0">
+                              <td className="px-2 py-1 font-mono text-[10px] text-slate-800">
+                                {sd.segment_id}
+                              </td>
+                              <td className="px-2 py-1 text-right text-slate-700">
+                                {formatPlNumber(sd.old_length_m, 2)} → {formatPlNumber(sd.new_length_m, 2)} m
+                              </td>
+                              <td className="px-2 py-1 text-right font-semibold text-blue-700">
+                                {formatSignedPlNumber(sd.delta_length_m, 2)} m
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {preview.safety_warnings.length > 0 && (
+                  <div className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 space-y-0.5">
+                    {preview.safety_warnings.map((w, i) => (
+                      <p key={i} className="text-[11px] text-amber-900">
+                        • {w}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {preview.opening_impacts.length > 0 && (
+                  <div className="space-y-0.5 text-[11px] text-slate-700">
+                    <span className="font-semibold text-slate-800">Otwory:</span>{" "}
+                    {preview.opening_impacts.map((oi) => (
+                      <span
+                        key={oi.opening_id}
+                        className={oi.valid_after ? "text-slate-700 mr-2" : "text-red-700 font-semibold mr-2"}
+                      >
+                        [{oi.opening_id}] {oi.message_pl}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "history" && (
+          <div className="space-y-1">
+            {history.length === 0 && redoHistory.length === 0 ? (
+              <p className="text-slate-500 py-2">Brak operacji w historii sesji.</p>
+            ) : (
+              <>
+                {[...history].reverse().map((entry) => (
+                  <div
+                    key={entry.entry_id}
+                    className="flex items-start justify-between gap-2 rounded border border-slate-200 px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <Clock className="h-3 w-3 text-slate-400" />
+                        <span className="font-mono text-[10px] font-semibold text-slate-600 tabular-nums">
+                          r{entry.revision}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-900">
+                          {operationTypeLabel(entry.operation_type)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 pl-4.5">{entry.summary_pl}</p>
+                    </div>
+                    <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                      {new Date(entry.timestamp_utc).toLocaleTimeString("pl-PL")}
+                    </span>
+                  </div>
+                ))}
+                {redoHistory.length > 0 && (
+                  <div className="pt-1">
+                    <div className="text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                      Do ponowienia (Redo)
+                    </div>
+                    {redoHistory.map((entry) => (
+                      <div
+                        key={`redo-${entry.entry_id}`}
+                        className="flex items-center justify-between rounded border border-dashed border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-500"
+                      >
+                        <span>
+                          r{entry.revision} · {operationTypeLabel(entry.operation_type)} – {entry.summary_pl}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

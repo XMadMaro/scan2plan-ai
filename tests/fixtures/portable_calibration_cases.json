@@ -1,0 +1,64 @@
+{
+  "description": "Portable calibration & coordinate transform test cases for Scan2Plan AI (reusable in Rust/Wasm).",
+  "cases": [
+    {
+      "id": "image_px_y_flip_2pt_horizontal",
+      "coordinate_space": "image_px",
+      "y_axis_inverted": true,
+      "width_units": 1000.0,
+      "height_units": 800.0,
+      "point_a": {"u": 100.0, "v": 600.0},
+      "point_b": {"u": 500.0, "v": 600.0},
+      "known_distance_m": 4.0,
+      "align_horizontal": false,
+      "rotation_deg": 0.0,
+      "origin_model_m": {"x": 0.0, "y": 0.0},
+      "expected_meters_per_unit": 0.01,
+      "expected_rotation_deg": 0.0,
+      "samples": [
+        {"uv": {"u": 100.0, "v": 600.0}, "expected_xy": {"x": 0.0, "y": 0.0}},
+        {"uv": {"u": 500.0, "v": 600.0}, "expected_xy": {"x": 4.0, "y": 0.0}},
+        {"uv": {"u": 500.0, "v": 300.0}, "expected_xy": {"x": 4.0, "y": 3.0}},
+        {"uv": {"u": 100.0, "v": 300.0}, "expected_xy": {"x": 0.0, "y": 3.0}}
+      ]
+    },
+    {
+      "id": "image_px_rotated_align_horizontal",
+      "coordinate_space": "image_px",
+      "y_axis_inverted": true,
+      "width_units": 1200.0,
+      "height_units": 900.0,
+      "point_a": {"u": 200.0, "v": 700.0},
+      "point_b": {"u": 500.0, "v": 300.0},
+      "known_distance_m": 5.0,
+      "align_horizontal": true,
+      "rotation_deg": 0.0,
+      "origin_model_m": {"x": 1.0, "y": 2.0},
+      "expected_meters_per_unit": 0.01,
+      "expected_rotation_deg": -53.13010235415598,
+      "samples": [
+        {"uv": {"u": 200.0, "v": 700.0}, "expected_xy": {"x": 1.0, "y": 2.0}},
+        {"uv": {"u": 500.0, "v": 300.0}, "expected_xy": {"x": 6.0, "y": 2.0}}
+      ]
+    },
+    {
+      "id": "dxf_units_mm_no_y_flip",
+      "coordinate_space": "dxf_units",
+      "y_axis_inverted": false,
+      "width_units": 4000.0,
+      "height_units": 3000.0,
+      "point_a": {"u": 0.0, "v": 0.0},
+      "point_b": {"u": 4000.0, "v": 0.0},
+      "known_distance_m": 4.0,
+      "align_horizontal": false,
+      "rotation_deg": 0.0,
+      "origin_model_m": {"x": 0.0, "y": 0.0},
+      "expected_meters_per_unit": 0.001,
+      "expected_rotation_deg": 0.0,
+      "samples": [
+        {"uv": {"u": 0.0, "v": 0.0}, "expected_xy": {"x": 0.0, "y": 0.0}},
+        {"uv": {"u": 4000.0, "v": 3000.0}, "expected_xy": {"x": 4.0, "y": 3.0}}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "point_a": {
+    "u": 120.0,
+    "v": 500.0
+  },
+  "point_b": {
+    "u": 520.0,
+    "v": 500.0
+  },
+  "known_distance_m": 4.0,
+  "known_distance_source": "manual_measurement",
+  "known_distance_status": "measured",
+  "tolerance_m": 0.02,
+  "control_measurements": [
+    {
+      "id": "chk_kuchnia_width",
+      "label": "Szerokość kuchni",
+      "point_a": {
+        "u": 535.0,
+        "v": 500.0
+      },
+      "point_b": {
+        "u": 835.0,
+        "v": 500.0
+      },
+      "expected_distance_m": 3.0
+    },
+    {
+      "id": "chk_skew_wall",
+      "label": "Ściana skośna 83°",
+      "point_a": {
+        "u": 120.0,
+        "v": 500.0
+      },
+      "point_b": {
+        "u": 156.56080302154425,
+        "v": 202.23615450760343
+      },
+      "expected_distance_m": 3.0
+    }
+  ]
+}

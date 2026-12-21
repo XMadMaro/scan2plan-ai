@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scan2plan"
+version = "0.4.0"
+description = "Local-first deterministic architectural geometry core for Scan2Plan AI"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.6,<3.0",
+    "shapely>=2.0,<3.0",
+    "ezdxf>=1.3,<2.0",
+    "reportlab>=4.1,<5.0",
+    "pypdf>=4.0,<6.0",
+    "pillow>=10.0,<14.0",
+]
+
+[project.optional-dependencies]
+web = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn>=0.30,<1.0",
+]
+dev = [
+    "pytest>=8.0,<9.0",
+    "hypothesis>=6.100,<7.0",
+    "httpx>=0.27,<1.0",
+]
+
+[project.scripts]
+scan2plan = "scan2plan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"

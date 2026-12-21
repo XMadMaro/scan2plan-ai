@@ -1,0 +1,314 @@
+{
+  "schema_version": "1.2",
+  "project_id": "DEMO-ARCH-003",
+  "name": "Mieszkanie z archiwalnego rzutu DEMO (kąt 83°)",
+  "units": "m",
+  "state": "archival",
+  "vertices": [
+    {
+      "id": "v1",
+      "x": 0.0,
+      "y": 0.0,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "v2",
+      "x": 4.0,
+      "y": 0.0,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "v3",
+      "x": 4.365608030215442,
+      "y": 2.977638454923966,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "v4",
+      "x": 0.36560803021544247,
+      "y": 2.977638454923966,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "v5",
+      "x": 4.15,
+      "y": 0.0,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "v6",
+      "x": 7.15,
+      "y": 0.0,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "v7",
+      "x": 7.515608030215442,
+      "y": 2.977638454923966,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "v8",
+      "x": 4.515608030215442,
+      "y": 2.977638454923966,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    }
+  ],
+  "boundary_segments": [
+    {
+      "id": "seg_s1",
+      "start_vertex_id": "v1",
+      "end_vertex_id": "v2",
+      "structural_type": "unknown",
+      "thickness_m": null,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "seg_s2",
+      "start_vertex_id": "v2",
+      "end_vertex_id": "v3",
+      "structural_type": "unknown",
+      "thickness_m": null,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "seg_s3",
+      "start_vertex_id": "v3",
+      "end_vertex_id": "v4",
+      "structural_type": "unknown",
+      "thickness_m": null,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "seg_s4",
+      "start_vertex_id": "v4",
+      "end_vertex_id": "v1",
+      "structural_type": "unknown",
+      "thickness_m": null,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "seg_k1",
+      "start_vertex_id": "v5",
+      "end_vertex_id": "v6",
+      "structural_type": "unknown",
+      "thickness_m": null,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "seg_k2",
+      "start_vertex_id": "v6",
+      "end_vertex_id": "v7",
+      "structural_type": "unknown",
+      "thickness_m": null,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "seg_k3",
+      "start_vertex_id": "v7",
+      "end_vertex_id": "v8",
+      "structural_type": "unknown",
+      "thickness_m": null,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    },
+    {
+      "id": "seg_k4",
+      "start_vertex_id": "v8",
+      "end_vertex_id": "v5",
+      "structural_type": "unknown",
+      "thickness_m": null,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    }
+  ],
+  "rooms": [
+    {
+      "id": "room_salon",
+      "name": "Salon",
+      "vertex_ids": [
+        "v1",
+        "v2",
+        "v3",
+        "v4"
+      ],
+      "height_m": null,
+      "height_source": null,
+      "height_status": "unknown",
+      "height_uncertainty_m": null
+    },
+    {
+      "id": "room_kuchnia",
+      "name": "Kuchnia",
+      "vertex_ids": [
+        "v5",
+        "v6",
+        "v7",
+        "v8"
+      ],
+      "height_m": null,
+      "height_source": null,
+      "height_status": "unknown",
+      "height_uncertainty_m": null
+    }
+  ],
+  "walls": [
+    {
+      "id": "wall_shared_001",
+      "face_segment_ids": [
+        "seg_s2",
+        "seg_k4"
+      ],
+      "thickness_m": 0.15,
+      "structural_type": "unknown",
+      "axis_start": null,
+      "axis_end": null,
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    }
+  ],
+  "openings": [
+    {
+      "id": "door_salon_kuchnia",
+      "opening_type": "door",
+      "segment_id": "seg_s2",
+      "reference_vertex_id": "v2",
+      "distance_from_ref_m": 1.0,
+      "width_m": 0.9,
+      "height_m": null,
+      "sill_height_m": null,
+      "swing_direction": "inward_left",
+      "wall_id": "wall_shared_001",
+      "connects_room_ids": [
+        "room_salon",
+        "room_kuchnia"
+      ],
+      "source": "archived_document",
+      "status": "unverified",
+      "uncertainty_m": null
+    }
+  ],
+  "underlay": {
+    "id": "underlay_archival_kamienica_demo",
+    "source_path": "archival_kamienica_demo.png",
+    "source_format": "png",
+    "source_sha256": "33d87885509213585abbdbf2d5105a402ecbafcd64a545be3b7d70c30b263f69",
+    "coordinate_space": "image_px",
+    "width_units": 1000.0,
+    "height_units": 620.0,
+    "render_image_path": null,
+    "pdf_page": null,
+    "pdf_page_count": null,
+    "pdf_page_width_pt": null,
+    "pdf_page_height_pt": null,
+    "pdf_dpi": null,
+    "dxf_units_code": null,
+    "dxf_declared_units": null,
+    "dxf_layer_filter": null,
+    "dxf_layers": [],
+    "dxf_unsupported_entity_counts": {},
+    "calibration": {
+      "coordinate_space": "image_px",
+      "reference_point_a": {
+        "u": 120.0,
+        "v": 500.0
+      },
+      "reference_point_b": {
+        "u": 520.0,
+        "v": 500.0
+      },
+      "known_distance_m": 4.0,
+      "known_distance_source": "manual_measurement",
+      "known_distance_status": "measured",
+      "meters_per_unit": 0.01,
+      "rotation_deg": 0.0,
+      "origin_underlay": {
+        "u": 120.0,
+        "v": 500.0
+      },
+      "origin_model_m": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "y_axis_inverted": true,
+      "tolerance_m": 0.02,
+      "declared_scale_denom": null,
+      "anisotropy_suspected": false,
+      "anisotropy_ratio": null,
+      "max_discrepancy_m": 4.440892098500626e-16,
+      "control_checks": [
+        {
+          "measurement_id": "chk_kuchnia_width",
+          "label": "Szerokość kuchni",
+          "point_a": {
+            "u": 535.0,
+            "v": 500.0
+          },
+          "point_b": {
+            "u": 835.0,
+            "v": 500.0
+          },
+          "expected_distance_m": 3.0,
+          "calibrated_distance_m": 3.0,
+          "discrepancy_m": 0.0,
+          "signed_discrepancy_m": 0.0,
+          "discrepancy_pct": 0.0,
+          "within_tolerance": true,
+          "direction_angle_deg": 0.0
+        },
+        {
+          "measurement_id": "chk_skew_wall",
+          "label": "Ściana skośna 83°",
+          "point_a": {
+            "u": 120.0,
+            "v": 500.0
+          },
+          "point_b": {
+            "u": 156.56080302154425,
+            "v": 202.23615450760343
+          },
+          "expected_distance_m": 3.0,
+          "calibrated_distance_m": 2.9999999999999996,
+          "discrepancy_m": 4.440892098500626e-16,
+          "signed_discrepancy_m": -4.440892098500626e-16,
+          "discrepancy_pct": 1.4802973661668752e-14,
+          "within_tolerance": true,
+          "direction_angle_deg": 83.0
+        }
+      ],
+      "status": "cross_checked"
+    },
+    "notes": []
+  }
+}

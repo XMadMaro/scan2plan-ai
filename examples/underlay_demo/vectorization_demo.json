@@ -1,0 +1,141 @@
+{
+  "project_id": "DEMO-ARCH-003",
+  "name": "Mieszkanie z archiwalnego rzutu DEMO (kąt 83°)",
+  "state": "archival",
+  "underlay_path": "../../output/underlay_demo/underlay_demo_calibrated.json",
+  "vertices": [
+    {
+      "id": "v1",
+      "u": 120.0,
+      "v": 500.0
+    },
+    {
+      "id": "v2",
+      "u": 520.0,
+      "v": 500.0
+    },
+    {
+      "id": "v3",
+      "u": 556.5608030215442,
+      "v": 202.23615450760343
+    },
+    {
+      "id": "v4",
+      "u": 156.56080302154425,
+      "v": 202.23615450760343
+    },
+    {
+      "id": "v5",
+      "u": 535.0,
+      "v": 500.0
+    },
+    {
+      "id": "v6",
+      "u": 835.0,
+      "v": 500.0
+    },
+    {
+      "id": "v7",
+      "u": 871.5608030215442,
+      "v": 202.23615450760343
+    },
+    {
+      "id": "v8",
+      "u": 571.5608030215442,
+      "v": 202.23615450760343
+    }
+  ],
+  "boundary_segments": [
+    {
+      "id": "seg_s1",
+      "start_vertex_id": "v1",
+      "end_vertex_id": "v2"
+    },
+    {
+      "id": "seg_s2",
+      "start_vertex_id": "v2",
+      "end_vertex_id": "v3"
+    },
+    {
+      "id": "seg_s3",
+      "start_vertex_id": "v3",
+      "end_vertex_id": "v4"
+    },
+    {
+      "id": "seg_s4",
+      "start_vertex_id": "v4",
+      "end_vertex_id": "v1"
+    },
+    {
+      "id": "seg_k1",
+      "start_vertex_id": "v5",
+      "end_vertex_id": "v6"
+    },
+    {
+      "id": "seg_k2",
+      "start_vertex_id": "v6",
+      "end_vertex_id": "v7"
+    },
+    {
+      "id": "seg_k3",
+      "start_vertex_id": "v7",
+      "end_vertex_id": "v8"
+    },
+    {
+      "id": "seg_k4",
+      "start_vertex_id": "v8",
+      "end_vertex_id": "v5"
+    }
+  ],
+  "rooms": [
+    {
+      "id": "room_salon",
+      "name": "Salon",
+      "vertex_ids": [
+        "v1",
+        "v2",
+        "v3",
+        "v4"
+      ],
+      "height_m": null
+    },
+    {
+      "id": "room_kuchnia",
+      "name": "Kuchnia",
+      "vertex_ids": [
+        "v5",
+        "v6",
+        "v7",
+        "v8"
+      ],
+      "height_m": null
+    }
+  ],
+  "walls": [
+    {
+      "id": "wall_shared_001",
+      "face_segment_ids": [
+        "seg_s2",
+        "seg_k4"
+      ],
+      "thickness_m": 0.15
+    }
+  ],
+  "openings": [
+    {
+      "id": "door_salon_kuchnia",
+      "opening_type": "door",
+      "segment_id": "seg_s2",
+      "reference_vertex_id": "v2",
+      "distance_from_ref_units": 100.0,
+      "width_units": 90.0,
+      "height_m": null,
+      "swing_direction": "inward_left",
+      "wall_id": "wall_shared_001",
+      "connects_room_ids": [
+        "room_salon",
+        "room_kuchnia"
+      ]
+    }
+  ]
+}

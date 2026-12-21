@@ -1,0 +1,114 @@
+# Scan2Plan AI – v0.4.0 Interactive Editor
+
+Lokalny (local-first), deterministyczny silnik geometryczny, silnik edycji, lokalny serwer FastAPI oraz interaktywny edytor SVG (React + TypeScript) platformy inwentaryzacji mieszkań **Scan2Plan AI**.
+
+Przepływ (v0.1–v0.3 + **004A** + **004B** + **004C** + **004D**):
+
+```text
+archiwalny rzut (PDF / JPG / PNG / DXF) -> import-underlay -> calibrate (2 pkt + cross-check) -> vectorize
+        ↓
+apartment.json (schema 1.0, 1.1 lub 1.2) <-> WorkspaceStore (--workspace) <-> FastAPI (127.0.0.1) <-> React/SVG Editor (Preview -> Apply / Undo / Redo)
+        ↓
+deterministyczna geometria (room_boundary, wall_face, wall_axis, wall_geometry) + walidacja
+        ↓
+inventory.dxf + inventory.pdf (poglądowy lub 1:20 / 1:50 / 1:100) + inventory.svg (+ opcj. overlay.svg) + validation.json
+```
+
+## Wymagania
+- Python **3.12+**
+- Brak wymaganych zewnętrznych API (po instalacji zależności działa w pełni offline).
+
+## Instalacja i uruchomienie – Linux / macOS
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -e ".[web,dev]"
+```
+
+Uruchomienie pełnego zestawu testów (157 testów: regresja v0.1–v0.3 + silnik edycji 004A + lokalny backend 004B + kreator 004D + `Hypothesis`):
+
+```bash
+pytest -v
+```
+
+Zbudowanie i uruchomienie interaktywnego edytora SVG (wymaga Node.js 22+ tylko przy budowaniu; po `build` aplikacja działa w 100% offline):
+
+```bash
+npm install --prefix frontend
+npm --prefix frontend run typecheck && npm --prefix frontend test && npm --prefix frontend run build
+python -m scan2plan serve --workspace examples --port 8000 --frontend-dist frontend/dist
+# Otwórz w przeglądarce: http://127.0.0.1:8000
+# Dokumentacja OpenAPI:  http://127.0.0.1:8000/api/docs
+# Nowy projekt bez ręcznego JSON: przycisk „Nowy projekt” (Prostokąt / Nieregularny / Dalmierz / Podkład archiwalny).
+# Podkłady (PDF/PNG/JPG/DXF) możesz wskazać z katalogu --workspace albo wczytać z komputera (kopiowane do workspace/underlays/).
+```
+
+Polecenia CLI:
+
+```bash
+# Pojedyncze pomieszczenie (schema 1.0)
+python -m scan2plan validate examples/apartment_rectangle.json
+python -m scan2plan inspect examples/apartment_rectangle.json
+python -m scan2plan export examples/apartment_rectangle.json --output output
+
+# Wielopomieszczeniowe mieszkanie z fizycznymi ścianami, drzwiami i oknami (schema 1.1) – PDF w skali 1:50
+python -m scan2plan validate examples/apartment_multi_room.json
+python -m scan2plan inspect examples/apartment_multi_room.json
+python -m scan2plan export examples/apartment_multi_room.json --output output --scale 1:50 --paper A4
+
+# Triangulacja pomiarów z dalmierza laserowego (długości boków + przekątne -> apartment.json)
+python -m scan2plan triangulate examples/measurements_kamienica.json --output output/from_laser.json
+
+# Import, kalibracja 2-punktowa i wektoryzacja na archiwalnym rzucie (schema 1.2)
+python -m scan2plan import-underlay examples/underlay_demo/archival_kamienica_demo.png --output output/underlay_demo/underlay_demo.json
+python -m scan2plan calibrate output/underlay_demo/underlay_demo.json examples/underlay_demo/calibration_demo.json --output output/underlay_demo/underlay_demo_calibrated.json
+python -m scan2plan vectorize examples/underlay_demo/vectorization_demo.json --output output/underlay_demo/apartment_archival_demo.json --overlay-svg output/underlay_demo/overlay_demo.svg
+python -m scan2plan export output/underlay_demo/apartment_archival_demo.json --output output/underlay_demo/export --scale 1:50 --paper A4 --with-underlay
+
+# Walidacja danych błędnych (samoprzecięcie – blokuje eksport)
+python -m scan2plan validate examples/apartment_invalid.json --report output/validation_invalid.json
+```
+
+## Instalacja i uruchomienie – Windows (PowerShell)
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -e ".[web,dev]"
+pytest -v
+python -m scan2plan serve --workspace examples --port 8000
+python -m scan2plan inspect examples\apartment_multi_room.json
+python -m scan2plan export examples\apartment_multi_room.json --output output --scale 1:50 --paper A4
+python -m scan2plan triangulate examples\measurements_kamienica.json --output output\from_laser.json
+```
+
+*(Jeśli na systemie brak domyślnej czcionki TTF z polskimi znakami, wskaż plik czcionki zmienną środowiskową `SCAN2PLAN_PDF_FONT`.)*
+
+## Pliki przykładowe
+- `examples/apartment_rectangle.json` – prostokąt 4 × 3 m (schema 1.0, 12,00 m²).
+- `examples/apartment_l_shape.json` – pomieszczenie wklęsłe w kształcie L (16,00 m²).
+- `examples/apartment_irregular.json` – nieregularny pokój ze starej kamienicy z kątem 83°.
+- `examples/apartment_invalid.json` – obrys samoprzecinający się (test blokady eksportu).
+- `examples/apartment_multi_room.json` – mieszkanie 2-pokojowe (Salon + Kuchnia, wspólna ściana 15 cm, ściany zewnętrzne 38 cm, drzwi, okna, powierzchnie brutto i netto, schema 1.1).
+- `examples/measurements_kamienica.json` – pomiary z dalmierza laserowego (4 boki + przekątna główna + przekątna kontrolna dla pokoju z kątem 83°).
+- `examples/underlay_demo/` – syntetyczne podkłady archiwalne (`archival_kamienica_demo.png`, `.pdf` 1:50, `.dxf` mm z kątem 83°) oraz `calibration_demo.json` i `vectorization_demo.json`.
+
+## Pliki wynikowe eksportu
+- `output/inventory.dxf` – rysunek R2010 w milimetrach (`$INSUNITS=4`) z warstwami `A-WALL-EXISTING`, `A-ROOM`, `A-TEXT`, `A-WARNINGS`, `A-DOOR`, `A-WINDOW`, `A-DIMENSIONS`, automatycznie ponownie otwierany i audytowany (`ezdxf`).
+- `output/inventory.pdf` – wektorowy rzut poglądowy lub rysunek w rzeczywistej skali (`1:20` / `1:50` / `1:100`, `A4` / `A3`) z podziałką liniową, polskimi znakami i kontrolą przepełnienia arkusza, weryfikowany przez `pypdf`.
+- `output/inventory.svg` – natywny wektorowy SVG z odwróconą osią Y i stabilnymi atrybutami `data-room-id`, `data-wall-id`, `data-segment-id`, `data-vertex-id`, `data-door-id`, `data-window-id`, `data-opening-id`, weryfikowany programowo.
+- `output/validation.json` – ustrukturyzowany raport walidacji (błędy, ostrzeżenia, informacje).
+
+*(Eksport CLI jest transakcyjny – zapis odbywa się przez katalog roboczy, więc błąd generacji nie nadpisuje wcześniej poprawnych plików w `output/`.)*
+
+## Ograniczenia (stan po v0.4.0)
+- Etap **v0.4 (`0.4.0`)** jest ukończony i zatwierdzony (**004A–004D**). Kreator nie dodaje ścian fizycznych ani otworów (robi się to w edytorze po utworzeniu projektu).
+- Elementy odrysowane z podkładu mają zawsze stan `archival` i status `unverified`; kreator nie nadaje statusu `approved`.
+- Serwer jest przeznaczony wyłącznie do pracy lokalnej (`127.0.0.1` / `localhost` / `::1`) — bez warstwy autoryzacji nie należy wystawiać go bezpośrednio na publiczny internet.
+- Rasteryzacja wektorowych plików PDF wymaga narzędzia systemowego `pdftoppm` (`poppler-utils`); na Windows bez `pdftoppm` obsługiwany jest fallback dla PDF z osadzonym rastrem lub import PNG/JPG.
+- Brak obsługi binarnego formatu `DWG` oraz automatycznego rozciągania osi (wykrywanie skurczu/anizotropii raportuje ostrzeżenie bez zniekształcania kątów).
+- Powierzchnia podłogi ma charakter **geometryczny** (w kolejnych etapach dodane zostaną profile norm PN-70/B-02365 oraz PN-ISO 9836 dla powierzchni użytkowej).
+- Triangulacja obsługuje pojedyncze pomieszczenie z triangulacją wachlarzową z wybranego narożnika bazowego (w tym kształty wklęsłe z jawnymi orientacjami lub dezambiguacją przekątnymi kontrolnymi).
