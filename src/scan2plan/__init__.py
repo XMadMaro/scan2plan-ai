@@ -17,6 +17,13 @@ from scan2plan.ai_proposals import (
     evaluate_proposal_batch,
     preview_ai_proposal,
 )
+from scan2plan.audio import (
+    FfmpegMissingError,
+    PreparedRecording,
+    RecordingError,
+    Transcriber,
+    prepare_recording,
+)
 from scan2plan.calibration import (
     CalibrationError,
     CalibrationInput,
@@ -81,6 +88,12 @@ from scan2plan.edit_operations import (
 from scan2plan.editor import (
     apply_operation,
     preview_operation,
+)
+from scan2plan.gemini_adapter import (
+    GeminiKeyError,
+    GeminiLimitError,
+    GeminiProposalExtractor,
+    GeminiTranscriber,
 )
 from scan2plan.geometry import (
     GeometryError,
@@ -269,7 +282,12 @@ __all__ = [
     "EditSession",
     "EvaluatedProposalBatch",
     "ExportBlockedError",
+    "FfmpegMissingError",
     "FieldNoteTranscript",
+    "GeminiKeyError",
+    "GeminiLimitError",
+    "GeminiProposalExtractor",
+    "GeminiTranscriber",
     "GeometryError",
     "HistoricalDeclaration",
     "HistoryEntry",
@@ -294,11 +312,13 @@ __all__ = [
     "PdfVerificationResult",
     "Point2D",
     "PointUV",
+    "PreparedRecording",
     "ProjectSummary",
     "ProposalAssessment",
     "ProposalExtractor",
     "ProposalIssue",
     "ProposalStatus",
+    "RecordingError",
     "ResizeSegmentOperation",
     "Room",
     "RoomMeasurementInput",
@@ -327,6 +347,7 @@ __all__ = [
     "SvgVerificationError",
     "SvgVerificationResult",
     "SwingDirection",
+    "Transcriber",
     "TranscriptSegment",
     "TranslateWallRigidOperation",
     "TriangulationError",
@@ -412,6 +433,7 @@ __all__ = [
     "millimeters_to_meters",
     "model_to_underlay",
     "parse_edit_operation",
+    "prepare_recording",
     "preview_ai_proposal",
     "preview_operation",
     "project_opening_to_opposite_face",

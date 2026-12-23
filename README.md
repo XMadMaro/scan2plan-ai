@@ -17,6 +17,7 @@ inventory.dxf + inventory.pdf (poglądowy lub 1:20 / 1:50 / 1:100) + inventory.s
 ## Wymagania
 - Python **3.12+**
 - Brak wymaganych zewnętrznych API (po instalacji zależności działa w pełni offline).
+- Opcjonalnie, tylko do notatek głosowych: systemowy `ffmpeg` i własny klucz Google Gemini.
 
 ## Instalacja i uruchomienie – Linux / macOS
 
@@ -27,7 +28,7 @@ pip install --upgrade pip
 pip install -e ".[web,dev]"
 ```
 
-Uruchomienie pełnego zestawu testów (559 testów: regresja v0.1–v0.4 + kontrakty propozycji AI 005A + przypadki brzegowe + `Hypothesis`):
+Uruchomienie pełnego zestawu testów (683 testy: regresja v0.1–v0.4 + propozycje AI 005A + nagrania i Gemini 005B + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`):
 
 ```bash
 pytest -v
@@ -70,6 +71,24 @@ python -m scan2plan export output/underlay_demo/apartment_archival_demo.json --o
 # Walidacja danych błędnych (samoprzecięcie – blokuje eksport)
 python -m scan2plan validate examples/apartment_invalid.json --report output/validation_invalid.json
 ```
+
+## Notatki głosowe (opcjonalne, wersja w `REVIEW`)
+
+Domyślnie wyłączone. Polecenia wysyłają dane do Google Gemini i są płatne według cennika Google. `transcribe` wysyła dźwięk nagrania, a `propose` treść notatki i listę elementów mieszkania z wymiarami. Reszta programu działa bez nich.
+
+```bash
+sudo apt install ffmpeg
+read -rs GEMINI_API_KEY && export GEMINI_API_KEY   # wklej klucz i naciśnij Enter; nie trafi do historii poleceń
+
+# Ścieżki są względne wobec katalogu roboczego (tu: ~/mieszkanie)
+python -m scan2plan transcribe nagranie.m4a --workspace ~/mieszkanie
+# Sprawdź tekst i popraw go w zapisanym pliku, a potem użyj jego nazwy:
+python -m scan2plan propose apartment.json transcripts/note_0123456789ab.json --workspace ~/mieszkanie
+# Notatka wpisana ręcznie, bez nagrania:
+python -m scan2plan propose apartment.json --text "Salon ma wysokość 2,75 m." --workspace ~/mieszkanie
+```
+
+`propose` tylko wyświetla propozycje i pytania. Nie zmienia projektu.
 
 ## Instalacja i uruchomienie – Windows (PowerShell)
 

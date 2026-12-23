@@ -1,8 +1,8 @@
 # PROGRESS.md – Scan2Plan AI
 
 - **Aktualna wersja**: v0.4 – Interactive Editor (`ZATWIERDZONY`, `__version__="0.4.0"` — podetapy **004A–004D** ukończone i odebrane przez użytkownika)
-- **Aktualne zadanie**: `tasks/005-audio-and-ai.md` (v0.5 – Audio and AI) — **005A `REVIEW`**, 005B–005D nierozpoczęte
-- **Status 005A**: `REVIEW` — `558 passed, 1 skipped` (+ `24 Vitest` z commitu `4ed47b0`, frontend bez zmian); niezależny audyt read-only **niewykonany**, brak próby z prawdziwym modelem LLM
+- **Aktualne zadanie**: `tasks/005-audio-and-ai.md` (v0.5 – Audio and AI) — **005A i 005B `REVIEW`**, 005C–005D nierozpoczęte
+- **Status 005A i 005B**: `REVIEW` — `682 passed, 1 skipped` (+ `24 Vitest` z commitu `4ed47b0`, frontend bez zmian); niezależny audyt read-only **niewykonany**, brak próby z prawdziwym modelem (Ollama ani Gemini)
 - **Status v0.4**: ZATWIERDZONY (v0.4.0 — **`157 pytest` + `24 Vitest` + `tsc -b` + `vite build`** zielone; niezależne audyty/re-audyty read-only **004A `12/12`, 004B `17/17 + 2/2`, 004C `12/12 + #N1/#N2`, 004D `11/11 + 9/9` CLOSED**; przeglądarka live `0 błędów`)
 
 ## Wykonane funkcje
@@ -139,6 +139,11 @@
 - Rasteryzacja wektorowych plików PDF wymaga narzędzia systemowego `pdftoppm` (`poppler-utils`); brak obsługi binarnego formatu `DWG`.
 - Powierzchnia podłogi ma charakter geometryczny (brak profili norm powierzchni użytkowej PN-70/B-02365 / PN-ISO 9836).
 
+## Sesja 2026-12-23 – TASK 005B
+- Zgoda użytkownika na opcjonalne Gemini (domyślnie wyłączone, własny klucz w `GEMINI_API_KEY`) i na 005B.
+- `audio.py`, `gemini_adapter.py`, zapis transkrypcji w `workspace.py`, polecenia `transcribe` i `propose`. Dowody i ograniczenia: `tasks/005-audio-and-ai.md`, sekcja 5.
+- `workspace.py`: trzy zapisy atomowe korzystają teraz z jednej funkcji. `llm_adapter.py`: wydzielono wspólne wysyłanie zapytań; zachowanie adaptera Ollama bez zmian.
+
 ## Następny krok
 - Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`).
-- Odbiór **005A**: niezależny audyt read-only na gałęzi z PR (decyzje użytkownika: `tasks/005-audio-and-ai.md`, sekcja 4). **005B** dopiero po osobnej zgodzie użytkownika.
+- Odbiór **005A i 005B**: niezależny audyt read-only na gałęzi z PR oraz próba Gemini na prawdziwych nagraniach z kluczem użytkownika. **005C** dopiero po osobnej zgodzie użytkownika.

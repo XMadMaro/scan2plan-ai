@@ -1,4 +1,4 @@
-"""Command-line interface for Scan2Plan AI (v0.1 – v0.3 – Archived Floor Plans)."""
+"""Command-line interface for Scan2Plan AI."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import shutil
 import sys
 import tempfile
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -54,6 +55,7 @@ from scan2plan.vectorization import (
     load_vectorization_input_json,
     vectorize_from_underlay,
 )
+from scan2plan.workspace import WorkspaceError, WorkspaceNotFoundError, WorkspaceStore
 
 
 def _format_pl_number(value: float, decimals: int = 2) -> str:
@@ -560,6 +562,108 @@ def _cmd_vectorize(args: argparse.Namespace) -> int:
     return 0
 
 
+def _printable(text: str) -> str:
+    """Drop control characters, so text from a model cannot drive the terminal."""
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c)[0] != "C")
+
+
+def _cmd_transcribe(args: argparse.Namespace) -> int:
+    from scan2plan.audio import RecordingError, prepare_recording, transcript_id_for
+    from scan2plan.gemini_adapter import DEFAULT_TRANSCRIPTION_MODEL, GeminiTranscriber
+    from scan2plan.llm_adapter import LlmAdapterError
+
+    try:
+        store = WorkspaceStore(Path(args.workspace))
+        transcriber = GeminiTranscriber(args.model or DEFAULT_TRANSCRIPTION_MODEL)
+        recording = prepare_recording(store, args.recording)
+        existing = store.transcript_path(transcript_id_for(recording))
+        if existing.exists():
+            print(
+                f"BŁĄD: Transkrypcja tego nagrania już istnieje: {store.to_relative_posix(existing)}. "
+                "Aby zlecić ją ponownie, usuń ten plik.",
+                file=sys.stderr,
+            )
+            return 1
+        for warning in recording.warnings:
+            print(f"OSTRZEŻENIE: {warning}")
+        print(f"Wysyłam nagranie ({format_pl_number(recording.duration_s, decimals=1)} s) do Google Gemini...")
+        transcript = transcriber.transcribe(recording)
+        # Shown before saving, so paid-for text is not lost when the disk refuses it.
+        print(f"\n{_printable(transcript.text)}\n")
+        path = store.write_transcript(transcript)
+    except (WorkspaceError, WorkspaceNotFoundError, RecordingError, LlmAdapterError, ValueError) as exc:
+        print(f"BŁĄD: {exc}", file=sys.stderr)
+        return 1
+    print(f"Zapisano: {store.to_relative_posix(path)}")
+    print("Sprawdź liczby i w razie potrzeby popraw pole \"text\" w tym pliku.")
+    return 0
+
+
+_PROPOSAL_STATUS_LABELS = {
+    "ready_for_preview": "gotowa do podglądu",
+    "requires_clarification": "wymaga doprecyzowania",
+    "blocked_policy": "zablokowana przez zasady",
+    "rejected": "odrzucona",
+}
+
+
+def _cmd_propose(args: argparse.Namespace) -> int:
+    from scan2plan.ai_proposals import FieldNoteTranscript, evaluate_proposal_batch
+    from scan2plan.gemini_adapter import DEFAULT_PROPOSAL_MODEL, GeminiProposalExtractor
+    from scan2plan.llm_adapter import LlmAdapterError, build_context_summary
+
+    if (args.transcript is None) == (args.text is None):
+        print("BŁĄD: Podaj plik transkrypcji albo treść notatki w opcji --text.", file=sys.stderr)
+        return 1
+    try:
+        store = WorkspaceStore(Path(args.workspace))
+        extractor = GeminiProposalExtractor(args.model or DEFAULT_PROPOSAL_MODEL)
+        project_path, apartment, _ = store.read_apartment(args.project)
+        if not validate_apartment(apartment).is_valid:
+            print("BŁĄD: Projekt zawiera błędy. Sprawdź go poleceniem 'validate'.", file=sys.stderr)
+            return 1
+        if args.text is None:
+            transcript = store.read_transcript(args.transcript)
+        elif args.text.strip():
+            transcript = FieldNoteTranscript(transcript_id="note_typed", text=args.text, origin="typed_text")
+        else:
+            print("BŁĄD: Treść notatki jest pusta.", file=sys.stderr)
+            return 1
+        print("Wysyłam notatkę i listę elementów mieszkania do Google Gemini...")
+        batch = extractor.extract(transcript, build_context_summary(apartment))
+        result = evaluate_proposal_batch(
+            apartment,
+            batch,
+            transcript,
+            base_revision=0,
+            include_proposed_scene=False,
+            underlay_base_dir=project_path.parent,
+            allowed_root=store.root,
+        )
+    except ValidationError:
+        print("BŁĄD: Notatka jest zbyt długa (limit: 20 000 znaków) albo niepoprawna.", file=sys.stderr)
+        return 1
+    except (WorkspaceError, WorkspaceNotFoundError, LlmAdapterError, ValueError) as exc:
+        print(f"BŁĄD: {exc}", file=sys.stderr)
+        return 1
+
+    lines = [f"\nPropozycje: {len(result.assessments)}"]
+    for number, assessment in enumerate(result.assessments, start=1):
+        proposal = assessment.proposal
+        lines.append(f"{number}. [{_PROPOSAL_STATUS_LABELS[proposal.status.value]}] „{proposal.raw_source_excerpt}”")
+        if assessment.preview is not None:
+            lines.append(f"   Zmiana: {assessment.preview.operation_summary_pl}")
+        lines += [f"   Pytanie: {question.text_pl}" for question in proposal.clarification_questions]
+        lines += [f"   Powód: {issue.message_pl}" for issue in proposal.issues]
+        lines += [f"   Uwaga: {warning}" for warning in proposal.warnings]
+    lines += [f"Dawny stan (bez zmian w modelu): „{d.raw_source_excerpt}”" for d in result.historical_declarations]
+    lines += [f"Pytanie: {question.text_pl}" for question in result.clarification_questions]
+    lines += [f"Uwaga: {issue.message_pl}" for issue in result.issues]
+    lines.append("\nProgram niczego nie zmienił w projekcie.")
+    print(_printable("\n".join(lines)))
+    return 0
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     host = str(args.host).strip().lower()
     if host not in ("127.0.0.1", "localhost", "::1"):
@@ -731,6 +835,26 @@ def build_parser() -> argparse.ArgumentParser:
     vec_parser.add_argument("--output", "-o", required=True, help="Ścieżka docelowa apartment.json.")
     vec_parser.add_argument("--overlay-svg", default=None, help="Opcjonalna ścieżka weryfikacyjnego pliku overlay.svg.")
     vec_parser.set_defaults(func=_cmd_vectorize)
+
+    transcribe_parser = subparsers.add_parser(
+        "transcribe",
+        help="Zamień notatkę głosową na tekst w Google Gemini (wymaga własnego klucza GEMINI_API_KEY).",
+    )
+    transcribe_parser.add_argument("recording", help="Ścieżka nagrania względem katalogu roboczego.")
+    transcribe_parser.add_argument("--workspace", required=True, help="Katalog roboczy z nagraniem.")
+    transcribe_parser.add_argument("--model", default=None, help="Opcjonalna nazwa modelu transkrypcji Gemini.")
+    transcribe_parser.set_defaults(func=_cmd_transcribe)
+
+    propose_parser = subparsers.add_parser(
+        "propose",
+        help="Pokaż propozycje zmian z notatki (Google Gemini, wymaga GEMINI_API_KEY; nie zmienia projektu).",
+    )
+    propose_parser.add_argument("project", help="Ścieżka projektu JSON względem katalogu roboczego.")
+    propose_parser.add_argument("transcript", nargs="?", default=None, help="Plik transkrypcji z polecenia transcribe.")
+    propose_parser.add_argument("--text", default=None, help="Treść notatki wpisana ręcznie zamiast pliku.")
+    propose_parser.add_argument("--workspace", required=True, help="Katalog roboczy z projektem.")
+    propose_parser.add_argument("--model", default=None, help="Opcjonalna nazwa modelu Gemini.")
+    propose_parser.set_defaults(func=_cmd_propose)
 
     serve_parser = subparsers.add_parser(
         "serve",

@@ -1,16 +1,16 @@
 # TASK 005 – Audio and AI (v0.5)
 
-**Status:** **005A `REVIEW`** (implementacja gotowa, niezależny audyt read-only **jeszcze niewykonany**); 005B–005D `NIEROZPOCZĘTE` – wymagają osobnej zgody użytkownika.
+**Status:** **005A `REVIEW`** i **005B `REVIEW`** (implementacja gotowa, niezależny audyt read-only **jeszcze niewykonany**); 005C–005D `NIEROZPOCZĘTE` – wymagają osobnej zgody użytkownika.
 
 ## 1. Cel etapu v0.5
-Notatka głosowa lub tekstowa z inwentaryzacji → lokalna transkrypcja → propozycje typowanych operacji edycji → podgląd → decyzja człowieka. Aplikacja działa w pełni bez modelu AI. Jedynym źródłem prawdy pozostaje `Apartment`; AI niczego nie zapisuje, nie zatwierdza i nie liczy.
+Notatka głosowa lub tekstowa z inwentaryzacji → transkrypcja → propozycje typowanych operacji edycji → podgląd → decyzja człowieka. Aplikacja działa w pełni bez modelu AI. Jedynym źródłem prawdy pozostaje `Apartment`; AI niczego nie zapisuje, nie zatwierdza i nie liczy.
 
 ## 2. Podział sekwencyjny (005A → 005D)
 
 | Podetap | Zakres | Nowe zależności | Status |
 |---|---|---|---|
 | **005A** | Kontrakty propozycji AI, walidator semantyczny, deklaracje historyczne, protokół `ProposalExtractor`, adapter Ollama tylko przez loopback | brak | `REVIEW` |
-| **005B** | `audio.py`: walidacja pliku, ekstrakcja przez systemowy `ffmpeg` (`shell=False`), transkrypcja `faster-whisper`, limity czasu i pamięci, zapis tylko w `--workspace` | grupa `[audio]` | `NIEROZPOCZĘTE` |
+| **005B** | `audio.py`: walidacja pliku, dekodowanie przez systemowy `ffmpeg` (`shell=False`), limity czasu i pamięci, zapis tylko w `--workspace`; opcjonalne Gemini (transkrypcja i propozycje); polecenia `transcribe` i `propose` | brak | `REVIEW` |
 | **005C** | Endpointy FastAPI: import audio, transkrypcja, generowanie propozycji, powiązanie z `EditSession.preview`; izolacja `--workspace` i nagłówków jak w 004B | brak | `NIEROZPOCZĘTE` |
 | **005D** | Panel „Notatki głosowe / Asystent” w `BottomDock`: import, transkrypcja, pytania, `Podgląd na rzucie` → `Zatwierdź` / `Odrzuć`, bez automatycznego `apply` | do sprawdzenia | `NIEROZPOCZĘTE` |
 
@@ -72,10 +72,10 @@ Python 3.12.8, z `pdftoppm`:
 2. **Całkowity zakaz zmiany `structural_type` przez AI** – zaakceptowany.
 3. **`AGENTS.md`** – dopisano opcjonalny etap v0.5 bez osłabiania pozostałych reguł.
 4. **Runtime LLM: Ollama.** Adapter pozostaje przy natywnym `/api/chat`. Według kodu źródłowego Ollama endpoint `/v1/chat/completions` nie przyjmuje `num_ctx` ani `truncate`, więc długa notatka mogłaby zostać po cichu ucięta, a jego odpowiedź nie zawiera `remote_host` / `remote_model`. `llama-server`, LM Studio lub vLLM można w przyszłości obsłużyć osobnym adapterem `ProposalExtractor`.
-5. **Bez Antigravity i bez chmurowego API w v0.5.** Ewentualny tryb chmurowy opt-in wymagałby osobnej decyzji i zmiany `AGENTS.md`.
-6. **Niezależny audyt read-only** – do wykonania przez drugiego agenta na gałęzi z PR; do tego czasu 005A pozostaje w `REVIEW`.
+5. **Bez Antigravity.** Pierwotnie także bez chmurowego API; zmienione tego samego dnia: użytkownik zgodził się na opcjonalne Gemini (domyślnie wyłączone, własny klucz) oraz na start 005B. `AGENTS.md` zaktualizowany.
+6. **Niezależny audyt read-only** – do wykonania przez drugiego agenta na gałęzi z PR; do tego czasu 005A i 005B pozostają w `REVIEW`.
 
-Nadal otwarte: zgoda na start 005B oraz próba modelu decyzyjnego (4.1).
+Nadal otwarte: zgoda na start 005C, lokalna transkrypcja `faster-whisper` (sekcja 5.4) oraz próba modelu decyzyjnego (4.1).
 
 ### 4.1. Czym zastąpić Ollama – propozycja, niewdrożona
 Basal i Gemini Decision 2 to modele decyzyjne: wybierają spośród podanych odpowiedzi i zwracają prawdopodobieństwo. Nie generują tekstu, więc nie zastąpią obecnego adaptera bez zmiany podejścia.
@@ -85,9 +85,43 @@ Basal i Gemini Decision 2 to modele decyzyjne: wybierają spośród podanych odp
 | Działa lokalnie | tak | tak | nie, tylko chmura |
 | Sam zapisuje propozycję w JSON | tak | nie | nie |
 | Może wymyślić identyfikator | tak, walidator odrzuca | nie, wybiera z listy | nie, wybiera z listy |
-| Zgodność z decyzją 5 | tak | tak | nie |
+| Zgodność z decyzją 5 | tak | tak | tak, od zgody na Gemini |
 
 Możliwy podział z Basal: Python przygotowuje listę operacji i elementów, model wybiera, a długość odczytuje z cytatu istniejący parser. Niska pewność daje `requires_clarification`. Byłby to osobny adapter `ProposalExtractor`; walidator pozostaje bez zmian. Nierozwiązane: podział notatki z kilkoma zmianami. Przed decyzją potrzebna jest próba na prawdziwych polskich notatkach.
 
-## 5. Poza zakresem v0.5
-Chmurowe API AI, autonomiczni agenci z dowolnym tool-calling, usuwanie ścian na podstawie wypowiedzi, DOCX/XLSX/ZIP (v0.6), inwentaryzacja różnicowa (v0.7), SQLite/auth/GUGiK (v0.8).
+## 5. TASK 005B – co powstało
+- `src/scan2plan/audio.py` – `prepare_recording()`: sprawdza plik i dekoduje go do WAV mono 16 kHz.
+- `src/scan2plan/gemini_adapter.py` – `GeminiTranscriber` i `GeminiProposalExtractor` (tylko biblioteka standardowa). Adapter Ollama nadal łączy się wyłącznie z tym komputerem.
+- `workspace.py` – zapis `transcripts/<id>.json` i odczyt transkrypcji; `cli.py` – polecenia `transcribe` i `propose`.
+- Testy: `tests/test_audio.py`, `tests/test_gemini_adapter.py`, `tests/test_cli_ai.py`.
+
+Przepływ: nagranie → `transcribe` → plik tekstowy do sprawdzenia i poprawienia → `propose` → lista propozycji i pytań. `propose` nie zmienia projektu; zatwierdzanie w edytorze to 005C/005D.
+
+### 5.1. Zasady
+1. **Domyślnie wyłączone.** Bez `GEMINI_API_KEY` polecenia kończą się błędem, zanim nagranie zostanie otwarte. Klucz nie jest nigdzie zapisywany ani wyświetlany.
+2. **Co trafia do Google:** dźwięk nagrania (bez obrazu i metadanych, np. miejsca nagrania), a przy propozycjach treść notatki oraz lista elementów mieszkania z nazwami i wymiarami. Każde zapytanie ma `store: false`, bo domyślnie Google przechowuje treść (55 dni na płatnym planie). Według warunków Google płatne treści mogą być mimo to przez ograniczony czas zapisywane w logach.
+3. **Bez ponawiania.** Każda próba kosztuje, więc decyzję podejmuje użytkownik. Istniejąca transkrypcja tego samego nagrania zatrzymuje polecenie przed wysłaniem.
+4. **Tryb `verbatim`.** Tryb `smart` wygładza wypowiedź i wykonuje polecenia edycyjne wypowiedziane w nagraniu.
+5. **Limity:** nagranie do 10 min i 500 MB, `ffmpeg` do 120 s i 2 GB pamięci (limit pamięci tylko w systemie Linux), odpowiedź modelu do 8192 tokenów. Za długie nagranie jest odrzucane, a nie ucinane.
+6. **Format z sygnatury pliku, nie z rozszerzenia.** Listy odtwarzania są odrzucane, bo mogłyby otwierać inne pliki lub adresy.
+7. **Grupa `[audio]` nie powstała**, ponieważ nie doszła żadna zależność Pythona.
+
+### 5.2. Dowody testowe
+Python 3.12.8, prawdziwy `ffmpeg` 9.0.2; `tests/test_audio.py` także z `ffmpeg` 4.2.2:
+- `RED`: `3 errors` (brak modułów) → `GREEN`.
+- Pełna regresja: **`682 passed, 1 skipped`** (przedtem `558 passed, 1 skipped`), bez zmiany wcześniejszych oczekiwań.
+- Test mutacyjny 22 zabezpieczeń: 20 wykrywanych. Dwa pozostałe mają drugą ochronę: `-protocol_whitelist` (listy odtwarzania odrzuca już kontrola sygnatury) i odrzucanie przekierowań (wymagany jest też status `completed`).
+- Jednorazowa próba z lokalnym serwerem TLS: wysyłka 10 min dźwięku, zadziałanie limitu czasu i odrzucenie niezaufanego certyfikatu.
+
+### 5.3. Ograniczenia
+- **Nie sprawdzono z prawdziwym Gemini** – w środowisku nie było klucza. Zapytania zbudowano według dokumentacji Google i typów z `google-genai` 3.12.0, a testy używają serwera atrapowego. Jakość transkrypcji polskich wymiarów i propozycji jest nieznana.
+- Nie wiadomo, czy Gemini zapisze wymiary cyframi. Liczby słowne nadal kończą się pytaniem.
+- Transkrypcję poprawia się na razie w pliku JSON; okno edycji to 005D.
+- Dane z pliku transkrypcji są tak samo niezaufane jak odpowiedź modelu.
+
+### 5.4. Do decyzji
+- Czy dodać lokalną transkrypcję `faster-whisper` (grupa `[audio]`) w osobnym kroku. Protokół `Transcriber` jest na to gotowy.
+- Oryginalne nagranie pozostaje w katalogu roboczym po transkrypcji – do potwierdzenia.
+
+## 6. Poza zakresem v0.5
+Chmurowe API AI inne niż opcjonalne Gemini, autonomiczni agenci z dowolnym tool-calling, usuwanie ścian na podstawie wypowiedzi, DOCX/XLSX/ZIP (v0.6), inwentaryzacja różnicowa (v0.7), SQLite/auth/GUGiK (v0.8).
