@@ -31,6 +31,9 @@ Thumbs.db
 output/*
 !output/.gitkeep
 
+# Voice note transcripts (private; examples/ is often used as a workspace)
+examples/transcripts/
+
 # Frontend (Node / Vite)
 frontend/node_modules/
 frontend/dist/

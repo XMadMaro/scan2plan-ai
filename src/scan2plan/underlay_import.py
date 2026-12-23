@@ -239,6 +239,8 @@ def _extract_embedded_pdf_image(
                         if cw * ch > best_area:
                             best_area = cw * ch
                             best_bytes = img_obj.data
+                except UnderlayImportError:
+                    raise  # it is a ValueError, but an exceeded limit must not be skipped
                 except (UnidentifiedImageError, OSError, ValueError):
                     continue
             if best_bytes is None:

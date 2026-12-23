@@ -7,7 +7,7 @@ Scan2Plan AI to lokalny (local-first) system inwentaryzacji mieszkań, cyfryzacj
 
 - Komunikacja z użytkownikiem, UI, komunikaty walidacji i dokumentacja użytkownika: **język polski**.
 - Kod, nazwy modułów, klas, funkcji, pól JSON i identyfikatorów: **język angielski**.
-- Produkt musi działać w pełni lokalnie i offline bez płatnych zewnętrznych API i bez zasobów CDN w czasie działania.
+- Produkt musi działać w pełni lokalnie i offline bez płatnych zewnętrznych API i bez zasobów CDN w czasie działania. Jedyny wyjątek: opcjonalne, domyślnie wyłączone funkcje Gemini z sekcji 2, bez których wszystko pozostałe działa.
 
 ## 2. Aktualny stack (etap v0.4 – Interactive Editor)
 - **Rdzeń geometryczny i edycja (Python 3.12, lokalne `.venv`, `pyproject.toml`, `pathlib`, UTF-8, pełne typowanie)**:
@@ -19,8 +19,13 @@ Scan2Plan AI to lokalny (local-first) system inwentaryzacji mieszkań, cyfryzacj
 - **Lokalny backend i UI (dodawane etapami w 004B / 004C)**:
   - FastAPI + Uvicorn (grupa `[web]`, bind wyłącznie lokalny `127.0.0.1`, dostęp plikowy ograniczony do `--workspace`).
   - `frontend/`: React + TypeScript (`strict`) + Vite + Tailwind CSS + lokalne komponenty w konwencji shadcn/ui + Lucide Icons + natywny `<svg>` + Vitest.
+- **Opcjonalne AI i audio (etap v0.5, dodawane podetapami 005A–005D)**:
+  - Lokalny LLM wyłącznie przez loopback (Ollama) i wyłącznie na zasadach z sekcji 5; adapter Ollama odrzuca modele chmurowe.
+  - Google Gemini (transkrypcja i propozycje) za zgodą użytkownika z 2026-12-23: osobny adapter, domyślnie wyłączony, własny klucz użytkownika tylko w zmiennej `GEMINI_API_KEY` (nigdy w repozytorium, plikach projektu ani logach), wysyłka tylko na wyraźne polecenie, zawsze z `store: false`. Te same zasady z sekcji 5 i ten sam walidator. Inne chmurowe API wymagają osobnej zgody.
+  - Nagrania dekoduje lokalnie systemowy `ffmpeg`; oryginał nie jest zmieniany. Lokalna transkrypcja (`faster-whisper`, grupa `[audio]`) nie jest jeszcze wdrożona.
+  - Rdzeń, testy i edytor muszą działać bez zainstalowanych zależności AI/audio i bez uruchomionego modelu.
 
-Nie dodawaj technologii spoza bieżącego etapu (brak Nx, SQLite/PostgreSQL, Docker, AI/LLM, audio, DOCX/XLSX, Rust/Wasm, Tauri, BIM/IFC).
+Nie dodawaj technologii spoza bieżącego etapu (brak Nx, SQLite/PostgreSQL, Docker, AI/LLM i audio poza zakresem v0.5 opisanym wyżej, DOCX/XLSX, Rust/Wasm, Tauri, BIM/IFC).
 
 ## 3. Zasady geometrii, edycji i przyszłej migracji do Rust
 - Układ lokalny kartezjański: X w prawo, Y w górę, Z wysokość; jednostki wewnętrzne: metry, m², m³.

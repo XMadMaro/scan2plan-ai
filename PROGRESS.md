@@ -1,8 +1,9 @@
 # PROGRESS.md – Scan2Plan AI
 
 - **Aktualna wersja**: v0.4 – Interactive Editor (`ZATWIERDZONY`, `__version__="0.4.0"` — podetapy **004A–004D** ukończone i odebrane przez użytkownika)
-- **Aktualne zadanie**: brak aktywnego zadania (zamknięto `tasks/004-interactive-editor.md`; następny etap: **v0.5 – Audio and AI** po osobnej decyzji)
-- **Status**: ZATWIERDZONY (v0.4.0 — **`157 pytest` + `24 Vitest` + `tsc -b` + `vite build`** zielone; niezależne audyty/re-audyty read-only **004A `12/12`, 004B `17/17 + 2/2`, 004C `12/12 + #N1/#N2`, 004D `11/11 + 9/9` CLOSED**; przeglądarka live `0 błędów`)
+- **Aktualne zadanie**: `tasks/005-audio-and-ai.md` (v0.5 – Audio and AI) — **005A i 005B `REVIEW`**, 005C–005D nierozpoczęte
+- **Status 005A i 005B**: `REVIEW` — `732 passed, 1 skipped` (+ `24 Vitest` z commitu `4ed47b0`, frontend bez zmian); niezależny audyt read-only commitu `2062e60`: 0 CRITICAL, 0 HIGH, 4 MEDIUM, 6 LOW – re-audyt `f19360f`: 9/9 uwag do kodu zamknięte; brak próby z prawdziwym modelem (Ollama ani Gemini)
+- **Status v0.4**: ZATWIERDZONY (v0.4.0 — **`157 pytest` + `24 Vitest` + `tsc -b` + `vite build`** zielone; niezależne audyty/re-audyty read-only **004A `12/12`, 004B `17/17 + 2/2`, 004C `12/12 + #N1/#N2`, 004D `11/11 + 9/9` CLOSED**; przeglądarka live `0 błędów`)
 
 ## Wykonane funkcje
 - **v0.1 – Geometry Core** (`schema_version="1.0"`, w pełni zachowana kompatybilność wsteczna i wszystkie 43 testy regresji).
@@ -61,6 +62,10 @@
   - `src/scan2plan/api.py`: +8 endpointów (`GET /api/underlays`, `POST /api/underlays/import` [ścieżka w workspace albo JSON base64 — **bez `python-multipart`**], `GET /api/underlays/preview`, `POST /api/underlays/calibrate`, `POST /api/draft/preview/{rectangle,irregular,triangulate,vectorize}`), ścieżki podkładu normalizowane do względnych POSIX (zero ścieżek hosta), rollback plików utworzonych przez nieudany import, handlery `422` dla `UnderlayImportError`/`CalibrationError`/`TriangulationError`/`VectorizationError` z sanitacją ścieżek.
   - `frontend/src/components/NewProjectWizard.tsx`: kreator 4 trybów (Prostokąt, Nieregularny, Dalmierz/triangulacja, Podkład archiwalny → import → kalibracja A/B + pomiary kontrolne → obrys wielu pokoi), przyciąganie (narożniki/DXF/siatka) **domyślnie wyłączone**, podgląd ważny wyłącznie dla dokładnie tych danych, z których powstał (sygnatura wejść), ochrona niezapisanej sesji, `Nowy projekt` w `TopBar` i na ekranie pustym.
 
+- **Kontrakty i walidator propozycji AI (v0.5 – TASK 005A, `REVIEW`)**:
+  - `src/scan2plan/ai_proposals.py`: `FieldNoteTranscript`, `HistoricalDeclaration`, `ClarificationQuestion`, `AiProposal` i deterministyczna ocena (`ready_for_preview` / `requires_clarification` / `blocked_policy` / `rejected`) na 11 istniejących operacjach 004A. AI nie nadaje statusów `approved` / `measured` / `cross_checked`, nie odblokowuje `APPROVED`, nie zmienia `structural_type`, a liczby zmieniające geometrię muszą wystąpić w cytacie z notatki.
+  - `src/scan2plan/llm_adapter.py`: protokół `ProposalExtractor` i adapter Ollama wyłącznie przez loopback, bez proxy i przekierowań, z blokadą modeli chmurowych i łącznym limitem czasu. Bez nowych zależności.
+
 ## Ważne decyzje
 - Decyzje architektoniczne v0.3 zatwierdzone przez użytkownika (`A / A / A`): rasteryzacja PDF przez `pypdf` + systemowy `pdftoppm`, wyłącznie izotropowa transformacja kalibracji 2D z ostrzeżeniem anizotropii, deklaratywny JSON + statyczny `overlay.svg` (bez JS).
 - Wersjonowanie schematu JSON: `"1.0"` (v0.1 single-room), `"1.1"` (v0.2 multi-room, `walls`, `openings`), `"1.2"` (v0.3 `underlay`) – pełna kompatybilność wsteczna.
@@ -82,6 +87,8 @@
 - `.venv/bin/python -m scan2plan export output/underlay_demo/apartment_archival_demo.json --output output/underlay_demo/export --scale 1:50 --paper A4 --with-underlay`
 
 ## Wyniki testów
+- **Uzupełnienie testów backendu** (2026-12-23): **`558 passed, 1 skipped`**, pokrycie **87% → 94%**. Naprawione dwa błędy sprzed 005A: `KeyError` w walidacji ściany z brakującym licem (`geometry.py`) i pomijany limit pikseli skanu PDF bez `pdftoppm` (`underlay_import.py`). Szczegóły: `tasks/005-audio-and-ai.md`, sekcja 3.3.
+- **TASK 005A** (Python 3.12.8): stan wyjściowy `156 passed, 1 skipped` → `RED` `3 errors` → pełna regresja **`332 passed, 1 skipped`**. Pominięty test (`tests/test_scene.py:70`) wymaga niewersjonowanego pliku `output/underlay_demo/apartment_archival_demo.json`. Własny przegląd: `15 failed` → zielone; test mutacyjny 19 reguł: wszystkie wykrywane. Frontend bez zmian: `tsc -b` OK, `24 passed`, `vite build` OK.
 - `pytest -q`: **157 passed, 2 warnings in 59.40s** (146 regresji do 004C + 4 testy `tests/test_draft_and_wizard_api.py` + 7 testów audytu/re-audytu `tests/test_audit_004d_fixes.py`).
 - Dowód `RED -> GREEN` dla TASK 004D: przed implementacją `tests/test_draft_and_wizard_api.py` -> **`2 failed, 1 warning in 1.47s`** (404) -> po implementacji **`2 passed`**, po rozszerzeniu **`4 passed in 3.22s`**.
 - Dowód `RED -> GREEN` dla audytu 004D (runda 1, backend: `H-1`, `H-2`, `M-1`, `M-4`): **`4 failed in 1.84s`** -> **`4 passed`** (`8 passed in 4.47s`).
@@ -122,7 +129,8 @@
   - `export/inventory.dxf` (`10/10`, audyt `0/0`), `export/inventory.pdf` (1:50 A4, zweryfikowany `pypdf` i wizualnie `pdftoppm`), `export/inventory.svg` (`24K`, z osadzonym podkładem), `export/validation.json`
 
 ## Znane ograniczenia
-- **v0.4 ukończony i zatwierdzony** (004A–004D). Backlog dla przyszłych etapów: brak AI/audio/LLM (v0.5), brak DOCX/XLSX/ZIP (v0.6), brak inwentaryzacji różnicowej (v0.7), brak SQLite/auth (v0.8 — konieczne przed wystawieniem na VPS).
+- 005A: ograniczenia propozycji AI (m.in. brak rozpoznawania liczb słownych i brak próby z prawdziwym modelem) opisuje `tasks/005-audio-and-ai.md`, sekcja 3.4.
+- **v0.4 ukończony i zatwierdzony** (004A–004D). Backlog dla przyszłych etapów: brak transkrypcji audio, endpointów i panelu asystenta (005B–005D), brak DOCX/XLSX/ZIP (v0.6), brak inwentaryzacji różnicowej (v0.7), brak SQLite/auth (v0.8 — konieczne przed wystawieniem na VPS).
 - 004D: kreator tworzy jeden zwalidowany `Apartment` na zapis (tryby Prostokąt/Nieregularny/Dalmierz = jedno pomieszczenie; tryb Podkład = wiele pomieszczeń, bez ścian fizycznych/otworów — dodaje się je później w edytorze).
 - Drobne uwagi `LOW` z re-audytu 004D (nieblokujące): (1) `dupError` ustawiany wewnątrz updatera `setTracedRooms` może zostać pominięty w współbieżnym batchingu React (sam stan `points` jest bezpieczny), (2) ręcznie sfabrykowane `cal.status="cross_checked"` z wpisem `control_checks` o `within_tolerance=False` w `draft.py:382`, (3) `control_measurements` z `source="calculated"` i `status="measured"` w `draft.py:332-336` (nie trafia do `ControlCheckResult`).
 - Drobne uwagi a11y/testowe poza blokadą: `Dialog.tsx` nie implementuje jeszcze pełnego focus trapu klawisza `Tab` (`#N3`).
@@ -131,5 +139,13 @@
 - Rasteryzacja wektorowych plików PDF wymaga narzędzia systemowego `pdftoppm` (`poppler-utils`); brak obsługi binarnego formatu `DWG`.
 - Powierzchnia podłogi ma charakter geometryczny (brak profili norm powierzchni użytkowej PN-70/B-02365 / PN-ISO 9836).
 
+## Sesja 2026-12-23 – TASK 005B
+- Zgoda użytkownika na opcjonalne Gemini (domyślnie wyłączone, własny klucz w `GEMINI_API_KEY`) i na 005B.
+- `audio.py`, `gemini_adapter.py`, zapis transkrypcji w `workspace.py`, polecenia `transcribe` i `propose`. Dowody i ograniczenia: `tasks/005-audio-and-ai.md`, sekcja 5.
+- `workspace.py`: trzy zapisy atomowe korzystają teraz z jednej funkcji. `llm_adapter.py`: wydzielono wspólne wysyłanie zapytań; zachowanie adaptera Ollama bez zmian.
+- Po niezależnym audycie poprawiono uwagi 1–9 (`tests/test_audit_005b_fixes.py`); szczegóły: `tasks/005-audio-and-ai.md`, sekcja 5.5.
+- Decyzja po re-audycie: AI nie wymyśla żadnych wymiarów nieobecnych w notatce (`tests/test_ai_no_guessed_dimensions.py`).
+
 ## Następny krok
-- Inicjalizacja prywatnego repozytorium na **GitHubie** (`git remote add origin ...` + push po stronie użytkownika) oraz decyzja o starcie **v0.5 – Audio and AI** (lub wdrożeniu syntetycznego dema na VPS z autoryzacją).
+- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`).
+- Odbiór **005A i 005B**: próba Gemini na prawdziwych nagraniach z kluczem użytkownika. **005C** dopiero po osobnej zgodzie użytkownika.

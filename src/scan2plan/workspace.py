@@ -23,14 +23,17 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from scan2plan.ai_proposals import FieldNoteTranscript
 from scan2plan.models import Apartment
 from scan2plan.underlay_import import compute_file_sha256
 from scan2plan.validation import validate_apartment
 
 MAX_PROJECT_JSON_BYTES: int = 20 * 1024 * 1024  # 20 MB safety guard
 MAX_UNDERLAY_UPLOAD_BYTES: int = 25 * 1024 * 1024  # 25 MB safety guard
+MAX_TRANSCRIPT_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
 ALLOWED_UNDERLAY_EXTENSIONS: frozenset[str] = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".dxf"})
 _SAFE_UNDERLAY_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_SAFE_TRANSCRIPT_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _IGNORED_DIR_NAMES = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"})
 _EXTERNAL_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://|^(?:data|javascript|file):", re.IGNORECASE)
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -183,6 +186,33 @@ def _check_no_symlink_escape(root: Path, candidate: Path, *, forbid_final_symlin
             "Docelowa ścieżka po rozwinięciu linków wykracza poza katalog roboczy (--workspace).",
         )
     return resolved
+
+
+def _write_atomic(target: Path, payload_bytes: bytes, error_message: str) -> None:
+    """Write next to ``target``, flush to disk, then swap; a failure leaves the old file intact."""
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=target.parent,
+            prefix=".scan2plan_tmp_",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(payload_bytes)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, target)
+        tmp_path = None
+    except OSError as exc:
+        raise WorkspaceError("IO_ERROR", error_message) from exc
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 class WorkspaceStore:
@@ -625,32 +655,11 @@ class WorkspaceStore:
         # Re-verify parent containment after mkdir
         _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
 
-        tmp_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb",
-                dir=target.parent,
-                prefix=".scan2plan_save_",
-                suffix=".tmp",
-                delete=False,
-            ) as fh:
-                tmp_path = Path(fh.name)
-                fh.write(payload_bytes)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp_path, target)
-            tmp_path = None
-        except OSError as exc:
-            raise WorkspaceError(
-                "IO_ERROR",
-                "Nie udało się bezpiecznie zapisać pliku projektu na dysku (błąd systemu plików).",
-            ) from exc
-        finally:
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        _write_atomic(
+            target,
+            payload_bytes,
+            "Nie udało się bezpiecznie zapisać pliku projektu na dysku (błąd systemu plików).",
+        )
 
         return target, new_sha
 
@@ -772,30 +781,59 @@ class WorkspaceStore:
                 f"{subdir}/{unique_name}", require_json=False, forbid_final_symlink=True
             )
 
-        tmp_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb",
-                dir=target.parent,
-                prefix=".scan2plan_upl_",
-                suffix=".tmp",
-                delete=False,
-            ) as fh:
-                tmp_path = Path(fh.name)
-                fh.write(payload_bytes)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp_path, target)
-            tmp_path = None
-        except OSError as exc:
-            raise WorkspaceError(
-                "IO_ERROR",
-                "Nie udało się bezpiecznie zapisać pliku podkładu w katalogu roboczym.",
-            ) from exc
-        finally:
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        _write_atomic(
+            target,
+            payload_bytes,
+            "Nie udało się bezpiecznie zapisać pliku podkładu w katalogu roboczym.",
+        )
         return target, True
+
+    def write_transcript(self, transcript: FieldNoteTranscript) -> Path:
+        """Save a new transcript as ``transcripts/<id>.json``.
+
+        An existing file is never replaced: the user may have corrected its text.
+        """
+        target = self.transcript_path(transcript.transcript_id)
+        payload_bytes = (transcript.model_dump_json(indent=2) + "\n").encode("utf-8")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise WorkspaceError("IO_ERROR", "Nie udało się utworzyć katalogu na transkrypcje.") from exc
+        _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+        try:
+            # Exclusive creation reserves the name, so of two simultaneous writers only one can win.
+            target.open("xb").close()
+        except FileExistsError as exc:
+            raise WorkspaceConflictError(
+                "FILE_ALREADY_EXISTS", f"Transkrypcja '{self.to_relative_posix(target)}' już istnieje."
+            ) from exc
+        except OSError as exc:
+            raise WorkspaceError("IO_ERROR", "Nie udało się utworzyć pliku transkrypcji.") from exc
+        try:
+            _write_atomic(target, payload_bytes, "Nie udało się zapisać transkrypcji w katalogu roboczym.")
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+        return target
+
+    def transcript_path(self, transcript_id: str) -> Path:
+        """Location of a transcript inside the workspace; the file may not exist yet."""
+        if not _SAFE_TRANSCRIPT_ID_RE.fullmatch(transcript_id):
+            raise WorkspaceError("INVALID_TRANSCRIPT_ID", "Niedozwolony identyfikator transkrypcji.")
+        return self.resolve_workspace_path(
+            f"transcripts/{transcript_id}.json", require_json=True, forbid_final_symlink=True
+        )
+
+    def read_transcript(self, rel_path: str) -> FieldNoteTranscript:
+        """Read a transcript, including one corrected by hand."""
+        path = self.resolve_workspace_path(rel_path, require_json=True, must_exist=True)
+        try:
+            if path.stat().st_size > MAX_TRANSCRIPT_JSON_BYTES:
+                raise WorkspaceSecurityError("FILE_TOO_LARGE", "Plik transkrypcji jest zbyt duży.")
+            return FieldNoteTranscript.model_validate_json(path.read_bytes())
+        except OSError as exc:
+            raise WorkspaceError("IO_ERROR", "Nie udało się odczytać pliku transkrypcji.") from exc
+        except ValidationError as exc:
+            raise WorkspaceError(
+                "INVALID_TRANSCRIPT_JSON", "Wskazany plik nie jest poprawną transkrypcją notatki."
+            ) from exc
