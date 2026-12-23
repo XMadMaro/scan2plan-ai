@@ -27,7 +27,7 @@ pip install --upgrade pip
 pip install -e ".[web,dev]"
 ```
 
-Uruchomienie pełnego zestawu testów (333 testy: regresja v0.1–v0.4 + kontrakty propozycji AI 005A + `Hypothesis`):
+Uruchomienie pełnego zestawu testów (559 testów: regresja v0.1–v0.4 + kontrakty propozycji AI 005A + przypadki brzegowe + `Hypothesis`):
 
 ```bash
 pytest -v

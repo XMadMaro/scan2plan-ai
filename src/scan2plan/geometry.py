@@ -1024,9 +1024,15 @@ def project_opening_to_opposite_face(
     )
     segment_map = {s.id: s for s in apartment.boundary_segments}
     vertex_map = _index_vertices(apartment.vertices)
-    opp_seg = segment_map[opp_seg_id]
-    os_v = vertex_map[opp_seg.start_vertex_id]
-    oe_v = vertex_map[opp_seg.end_vertex_id]
+    opp_seg = segment_map.get(opp_seg_id)
+    if opp_seg is None:
+        raise GeometryError(
+            f"Ściana '{wall.id}' odwołuje się do nieistniejącego odcinka '{opp_seg_id}'."
+        )
+    os_v = vertex_map.get(opp_seg.start_vertex_id)
+    oe_v = vertex_map.get(opp_seg.end_vertex_id)
+    if os_v is None or oe_v is None:
+        raise GeometryError(f"Brak narożników dla odcinka '{opp_seg.id}' w ścianie '{wall.id}'.")
 
     start_pt = calculate_point_along_segment(
         apartment, opening.segment_id, opening.reference_vertex_id, opening.distance_from_ref_m

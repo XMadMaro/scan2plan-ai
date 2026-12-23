@@ -50,6 +50,14 @@ Python 3.12.8, z `pdftoppm`:
 - Test mutacyjny: po wyłączeniu pojedynczo 19 reguł bezpieczeństwa testy wykryły 18; dla brakującej (liczba spoza cytatu) dodano test, po którym wykrywane jest 19/19.
 - Pełna regresja: **`332 passed, 1 skipped`**; `tsc -b` bez błędów, `24 passed`, `vite build` OK.
 
+**Uzupełnienie testów całego backendu (2026-12-23, po commicie `4ed47b0`)**
+- 7 nowych plików (6 × `tests/test_*_edge_cases.py` i `tests/test_ai_pipeline_integration.py`): pełny łańcuch notatka → adapter → ocena → podgląd → zapis → cofnięcie, ochrona `APPROVED`, uszkodzone modele, importy, kalibracja, CLI, API i `--workspace`.
+- Pokrycie (linie + gałęzie, z podprocesami CLI): **87% → 94%**.
+- Testy wykryły dwa błędy sprzed 005A, naprawione `RED → GREEN`:
+  1. `geometry.py`: walidacja kończyła się `KeyError` (CLI: traceback, API: 500), gdy ściana wspólna z otworem wskazywała nieistniejący odcinek lub narożnik. Teraz zwraca raport z błędem.
+  2. `underlay_import.py`: bez `pdftoppm` zbyt duży skan w PDF był po cichu pomijany; użytkownik dostawał mylący komunikat albo import mniejszego obrazu ze strony (np. logo). Teraz zgłaszany jest limit pikseli.
+- Test mutacyjny 15 zabezpieczeń: 13 wykrywanych pojedynczo. Dwie pozostałe kontrole ścieżek w `workspace.py` dublują inną ochronę: po wyłączeniu każdej z nich osobno wyjście poza katalog nadal jest blokowane.
+
 ### 3.4. Ograniczenia
 - **Nie sprawdzono z prawdziwym modelem.** Adapter przetestowano tylko z serwerem atrapowym w `tests/`; pola API potwierdzono w kodzie źródłowym Ollama. Jakość propozycji jest nieznana.
 - **Brak niezależnego audytu.** Przegląd wykonał autor kodu.
@@ -67,7 +75,19 @@ Python 3.12.8, z `pdftoppm`:
 5. **Bez Antigravity i bez chmurowego API w v0.5.** Ewentualny tryb chmurowy opt-in wymagałby osobnej decyzji i zmiany `AGENTS.md`.
 6. **Niezależny audyt read-only** – do wykonania przez drugiego agenta na gałęzi z PR; do tego czasu 005A pozostaje w `REVIEW`.
 
-Nadal otwarte: zgoda na start 005B.
+Nadal otwarte: zgoda na start 005B oraz próba modelu decyzyjnego (4.1).
+
+### 4.1. Czym zastąpić Ollama – propozycja, niewdrożona
+Basal i Gemini Decision 2 to modele decyzyjne: wybierają spośród podanych odpowiedzi i zwracają prawdopodobieństwo. Nie generują tekstu, więc nie zastąpią obecnego adaptera bez zmiany podejścia.
+
+| | Ollama (obecnie) | Basal | Gemini Decision 2 |
+|---|---|---|---|
+| Działa lokalnie | tak | tak | nie, tylko chmura |
+| Sam zapisuje propozycję w JSON | tak | nie | nie |
+| Może wymyślić identyfikator | tak, walidator odrzuca | nie, wybiera z listy | nie, wybiera z listy |
+| Zgodność z decyzją 5 | tak | tak | nie |
+
+Możliwy podział z Basal: Python przygotowuje listę operacji i elementów, model wybiera, a długość odczytuje z cytatu istniejący parser. Niska pewność daje `requires_clarification`. Byłby to osobny adapter `ProposalExtractor`; walidator pozostaje bez zmian. Nierozwiązane: podział notatki z kilkoma zmianami. Przed decyzją potrzebna jest próba na prawdziwych polskich notatkach.
 
 ## 5. Poza zakresem v0.5
 Chmurowe API AI, autonomiczni agenci z dowolnym tool-calling, usuwanie ścian na podstawie wypowiedzi, DOCX/XLSX/ZIP (v0.6), inwentaryzacja różnicowa (v0.7), SQLite/auth/GUGiK (v0.8).

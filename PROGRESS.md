@@ -2,7 +2,7 @@
 
 - **Aktualna wersja**: v0.4 – Interactive Editor (`ZATWIERDZONY`, `__version__="0.4.0"` — podetapy **004A–004D** ukończone i odebrane przez użytkownika)
 - **Aktualne zadanie**: `tasks/005-audio-and-ai.md` (v0.5 – Audio and AI) — **005A `REVIEW`**, 005B–005D nierozpoczęte
-- **Status 005A**: `REVIEW` — `332 passed, 1 skipped` + `24 Vitest`; niezależny audyt read-only **niewykonany**, brak próby z prawdziwym modelem LLM
+- **Status 005A**: `REVIEW` — `558 passed, 1 skipped` (+ `24 Vitest` z commitu `4ed47b0`, frontend bez zmian); niezależny audyt read-only **niewykonany**, brak próby z prawdziwym modelem LLM
 - **Status v0.4**: ZATWIERDZONY (v0.4.0 — **`157 pytest` + `24 Vitest` + `tsc -b` + `vite build`** zielone; niezależne audyty/re-audyty read-only **004A `12/12`, 004B `17/17 + 2/2`, 004C `12/12 + #N1/#N2`, 004D `11/11 + 9/9` CLOSED**; przeglądarka live `0 błędów`)
 
 ## Wykonane funkcje
@@ -87,6 +87,7 @@
 - `.venv/bin/python -m scan2plan export output/underlay_demo/apartment_archival_demo.json --output output/underlay_demo/export --scale 1:50 --paper A4 --with-underlay`
 
 ## Wyniki testów
+- **Uzupełnienie testów backendu** (2026-12-23): **`558 passed, 1 skipped`**, pokrycie **87% → 94%**. Naprawione dwa błędy sprzed 005A: `KeyError` w walidacji ściany z brakującym licem (`geometry.py`) i pomijany limit pikseli skanu PDF bez `pdftoppm` (`underlay_import.py`). Szczegóły: `tasks/005-audio-and-ai.md`, sekcja 3.3.
 - **TASK 005A** (Python 3.12.8): stan wyjściowy `156 passed, 1 skipped` → `RED` `3 errors` → pełna regresja **`332 passed, 1 skipped`**. Pominięty test (`tests/test_scene.py:70`) wymaga niewersjonowanego pliku `output/underlay_demo/apartment_archival_demo.json`. Własny przegląd: `15 failed` → zielone; test mutacyjny 19 reguł: wszystkie wykrywane. Frontend bez zmian: `tsc -b` OK, `24 passed`, `vite build` OK.
 - `pytest -q`: **157 passed, 2 warnings in 59.40s** (146 regresji do 004C + 4 testy `tests/test_draft_and_wizard_api.py` + 7 testów audytu/re-audytu `tests/test_audit_004d_fixes.py`).
 - Dowód `RED -> GREEN` dla TASK 004D: przed implementacją `tests/test_draft_and_wizard_api.py` -> **`2 failed, 1 warning in 1.47s`** (404) -> po implementacji **`2 passed`**, po rozszerzeniu **`4 passed in 3.22s`**.
