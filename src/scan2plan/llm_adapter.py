@@ -446,7 +446,7 @@ class OllamaProposalExtractor:
         self._host, self._port = validate_loopback_base_url(base_url)
         if not isinstance(model, str) or not model.strip():
             raise ValueError("Nazwa lokalnego modelu językowego nie może być pusta.")
-        if re.search(r"[:-]cloud$", model.strip(), re.IGNORECASE):
+        if re.search(r"[:-]cloud\b", model.strip(), re.IGNORECASE):
             _refuse_remote_model({"remote_model": model})
         if isinstance(timeout_s, bool) or not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("Limit czasu musi być dodatnią liczbą skończoną.")

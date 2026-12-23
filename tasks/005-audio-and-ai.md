@@ -1,6 +1,6 @@
 # TASK 005 – Audio and AI (v0.5)
 
-**Status:** **005A `REVIEW`** i **005B `REVIEW`** (implementacja gotowa, niezależny audyt read-only **jeszcze niewykonany**); 005C–005D `NIEROZPOCZĘTE` – wymagają osobnej zgody użytkownika.
+**Status:** **005A `REVIEW`** i **005B `REVIEW`** (implementacja gotowa, po niezależnym audycie read-only; poprawki z sekcji 5.5 czekają na re-audyt); 005C–005D `NIEROZPOCZĘTE` – wymagają osobnej zgody użytkownika.
 
 ## 1. Cel etapu v0.5
 Notatka głosowa lub tekstowa z inwentaryzacji → transkrypcja → propozycje typowanych operacji edycji → podgląd → decyzja człowieka. Aplikacja działa w pełni bez modelu AI. Jedynym źródłem prawdy pozostaje `Apartment`; AI niczego nie zapisuje, nie zatwierdza i nie liczy.
@@ -60,7 +60,6 @@ Python 3.12.8, z `pdftoppm`:
 
 ### 3.4. Ograniczenia
 - **Nie sprawdzono z prawdziwym modelem.** Adapter przetestowano tylko z serwerem atrapowym w `tests/`; pola API potwierdzono w kodzie źródłowym Ollama. Jakość propozycji jest nieznana.
-- **Brak niezależnego audytu.** Przegląd wykonał autor kodu.
 - Liczby słowne („dwa siedemdziesiąt”, „półtora metra”) nie są rozpoznawane – powstaje pytanie.
 - Walidator potwierdza, że liczba padła, a nie że dotyczy właściwego elementu lub wymiaru. Rozstrzyga to człowiek w podglądzie.
 - Wykrywanie wypowiedzi historycznych opiera się na słowach kluczowych; „drzwi usunięto” zawsze wymaga potwierdzenia, a nietypowe sformułowania mogą zostać pominięte.
@@ -73,7 +72,7 @@ Python 3.12.8, z `pdftoppm`:
 3. **`AGENTS.md`** – dopisano opcjonalny etap v0.5 bez osłabiania pozostałych reguł.
 4. **Runtime LLM: Ollama.** Adapter pozostaje przy natywnym `/api/chat`. Według kodu źródłowego Ollama endpoint `/v1/chat/completions` nie przyjmuje `num_ctx` ani `truncate`, więc długa notatka mogłaby zostać po cichu ucięta, a jego odpowiedź nie zawiera `remote_host` / `remote_model`. `llama-server`, LM Studio lub vLLM można w przyszłości obsłużyć osobnym adapterem `ProposalExtractor`.
 5. **Bez Antigravity.** Pierwotnie także bez chmurowego API; zmienione tego samego dnia: użytkownik zgodził się na opcjonalne Gemini (domyślnie wyłączone, własny klucz) oraz na start 005B. `AGENTS.md` zaktualizowany.
-6. **Niezależny audyt read-only** – do wykonania przez drugiego agenta na gałęzi z PR; do tego czasu 005A i 005B pozostają w `REVIEW`.
+6. **Niezależny audyt read-only** – wykonany przez drugiego agenta (sekcja 5.5). 005A i 005B pozostają w `REVIEW` do re-audytu i decyzji użytkownika.
 
 Nadal otwarte: zgoda na start 005C, lokalna transkrypcja `faster-whisper` (sekcja 5.4) oraz próba modelu decyzyjnego (4.1).
 
@@ -122,6 +121,28 @@ Python 3.12.8, prawdziwy `ffmpeg` 9.0.2; `tests/test_audio.py` także z `ffmpeg`
 ### 5.4. Do decyzji
 - Czy dodać lokalną transkrypcję `faster-whisper` (grupa `[audio]`) w osobnym kroku. Protokół `Transcriber` jest na to gotowy.
 - Oryginalne nagranie pozostaje w katalogu roboczym po transkrypcji – do potwierdzenia.
+
+- Czy AI może szacować położenie i wymiary nowego otworu, gdy nie padły w notatce (audyt, uwaga 1). Teraz może: propozycja ma ostrzeżenie i status `estimated`.
+
+### 5.5. Niezależny audyt i poprawki (2026-12-23)
+Audyt read-only commitu `2062e60`: 0 CRITICAL, 0 HIGH, 4 MEDIUM, 6 LOW. Uwagi 1–9 odtworzono testami w `tests/test_audit_005b_fixes.py` (`30 failed`), a potem poprawiono.
+
+| # | Uwaga | Poprawka |
+|---|---|---|
+| 1 | Szacunek AI z wymyśloną niepewnością i statusem `unverified` | Szacunek ma zawsze status `estimated`; niepewność musi paść w cytacie, inaczej powstaje pytanie |
+| 2 | `store: false` można było nadpisać | Model i `store` są ustawiane jako ostatnie |
+| 3 | Pominięte opisy przeszłości („była tu”, „zlikwidowano”, „wcześniej”) | Rozszerzona lista, także „już nie ma” i notatki bez polskich znaków |
+| 4 | Komunikaty `ffmpeg` bez limitu w pamięci | Zachowywane jest pierwsze 64 KB |
+| 5 | Obniżenie statusu pomiaru bez ostrzeżenia | Ostrzeżenie z dotychczasowym i nowym statusem |
+| 6 | Pomijany minus w przesunięciu | Wartość dodatnia przy wypowiedzianym minusie → pytanie |
+| 7 | Tagi `llama3-cloud:latest`, `llama3:cloud-preview` | Odrzucane po nazwie |
+| 8 | Dwa równoczesne zapisy transkrypcji | Nazwa jest rezerwowana przez wyłączne utworzenie pliku |
+| 9 | Cyfry spoza ASCII | Nie są dowodem → pytanie |
+| 10 | Brak próby z prawdziwym modelem | Otwarte, wymaga klucza użytkownika; sprawdzić też nagranie 8–10 min |
+
+- **Bez zmian:** limit pamięci `ffmpeg` nadal jest nakładany tuż po starcie procesu (część uwagi 4). `preexec_fn` nie jest bezpieczne w programie z wątkami, a `ffmpeg` nie zajmuje wcześniej dużej pamięci.
+- **Do 005C:** `propose` używa `base_revision=0`, bo CLI nie ma sesji; API musi przekazywać bieżącą rewizję z `EditSession`.
+- Test mutacyjny poprawek: 12/12 wykrywanych. Pełna regresja: **`721 passed, 1 skipped`**, bez zmiany wcześniejszych oczekiwań.
 
 ## 6. Poza zakresem v0.5
 Chmurowe API AI inne niż opcjonalne Gemini, autonomiczni agenci z dowolnym tool-calling, usuwanie ścian na podstawie wypowiedzi, DOCX/XLSX/ZIP (v0.6), inwentaryzacja różnicowa (v0.7), SQLite/auth/GUGiK (v0.8).

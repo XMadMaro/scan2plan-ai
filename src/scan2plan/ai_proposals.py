@@ -52,6 +52,7 @@ from scan2plan.models import (
     Apartment,
     MeasurementSource,
     NonBlankStr,
+    Room,
     StructuralType,
     VerificationStatus,
 )
@@ -69,6 +70,7 @@ MAX_ABS_LENGTH_M: float = 1_000.0  # far beyond any apartment; larger values are
 
 AI_FORBIDDEN_STATUSES = frozenset({"approved", "measured", "cross_checked"})
 AI_ALLOWED_SOURCES = frozenset({"user_statement", "ai_estimation"})
+_MEASURED_STATUSES = frozenset({VerificationStatus.MEASURED, VerificationStatus.CROSS_CHECKED})
 
 ValueOrigin = Literal["user_statement", "ai_estimation"]
 
@@ -371,6 +373,8 @@ _DIMENSION_FIELDS = frozenset(
         "height_uncertainty_m",
     }
 )
+# A model may estimate a dimension, but not claim how precise its own estimate is.
+_ESTIMABLE_FIELDS = _DIMENSION_FIELDS - {"uncertainty_m", "height_uncertainty_m"}
 # Fields whose change makes the element's source/status describe the new statement.
 _PROVENANCE_FIELDS = _GEOMETRY_FIELDS | _DIMENSION_FIELDS | {"segment_id", "reference_vertex_id"}
 
@@ -405,11 +409,16 @@ _MISSING_FIELD_QUESTIONS: dict[str, str] = {
     "connects_room_ids": "Które pomieszczenia łączy ten otwór?",
 }
 
+# Matched against text without Polish diacritics, which typed notes often lack. A false alarm only
+# costs a question, a miss could present a past state as a change.
 _HISTORICAL_RE = re.compile(
-    r"\b(?:kiedyś|dawniej|niegdyś|pierwotnie|usun(?:ął|ęł|ęl)\w*|usunięt\w*"
-    r"|wyburz(?:y[łl]|on)\w*|zburz(?:y[łl]|on)\w*|rozebra[nłl]\w*|zamurowa[nłl]\w*"
-    r"|(?:tu|tutaj|tam)\s+(?:był|stał)[aoy]?\b)"
+    r"\b(?:kiedys|dawniej|niegdys|pierwotnie|wczesniej|poprzednio|usun(?:al|el)\w*|usuniet\w*"
+    r"|wyburz(?:yl|on)\w*|zburz(?:yl|on)\w*|rozebra[nl]\w*|zamurowa[nl]\w*|zlikwidowa[nl]\w*"
+    r"|(?:tu|tutaj|tam|w tym miejscu)\s+(?:byl|stal)[aoy]?\b"
+    r"|(?:byl|stal)[aoy]?\s+(?:\w+\s+){0,3}(?:tu|tutaj|tam|w tym miejscu)\b"
+    r"|juz\s+nie\s+ma\b|nie\s+ma\s+juz\b)"
 )
+_WITHOUT_DIACRITICS = str.maketrans("ąćęłńóśźż", "acelnoszz")
 _SENTENCE_END_RE = re.compile(r"[.!?;]\s")
 _NEW_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -429,7 +438,7 @@ class _SpokenLength:
 
 _UNIT = r"(?:mm|milimetr\w*|cm|centymetr\w*|m|metr\w*)\b"
 _LENGTH_RE = re.compile(
-    rf"(?<![\w.,])(?P<sign>[-−+]\s?)?(?P<num>\d+(?:[.,]\d+)?)(?![.,]?\d)(?:\s*(?P<unit>{_UNIT}))?",
+    rf"(?<![\w.,])(?P<sign>[-−+]\s?)?(?P<num>[0-9]+(?:[.,][0-9]+)?)(?![.,]?\d)(?:\s*(?P<unit>{_UNIT}))?",
     re.IGNORECASE,
 )
 _NOT_A_LENGTH_RE = re.compile(
@@ -511,8 +520,8 @@ def _find_spoken(field: str, value: float, spoken: list[_SpokenLength]) -> _Spok
         if field in _DISPLACEMENT_FIELDS:
             if has_relative and not item.relative:
                 continue
-            # Direction is an interpretation shown in the preview; only the magnitude is quoted.
-            matches = abs(abs(item.metres) - abs(value)) <= GROUNDING_TOLERANCE_M
+            # Direction is an interpretation shown in the preview, unless the statement has a minus.
+            matches = not (item.metres < 0 < value) and abs(abs(item.metres) - abs(value)) <= GROUNDING_TOLERANCE_M
         else:
             matches = not item.relative and abs(item.metres - value) <= GROUNDING_TOLERANCE_M
         if matches:
@@ -561,7 +570,7 @@ class _Quote:
             before = [match.end() for match in _SENTENCE_END_RE.finditer(self._text, 0, start)]
             after = _SENTENCE_END_RE.search(self._text, max(end - 1, start))
             sentence = self._text[before[-1] if before else 0 : after.start() if after else len(self._text)]
-            if _HISTORICAL_RE.search(sentence):
+            if _HISTORICAL_RE.search(sentence.translate(_WITHOUT_DIACRITICS)):
                 return True
         return False
 
@@ -643,8 +652,7 @@ def _model_policy_violations(payload: Mapping[str, Any], index: _ModelIndex) -> 
         target_kind = _TARGET_KINDS.get(str(payload.get("target_kind")), "")
         target = index.get(target_kind, payload.get("target_id")) if target_kind else None
         if target is not None:
-            status = target.height_status if target_kind == "room" else target.status
-            if status is VerificationStatus.APPROVED:
+            if _recorded_status(target) is VerificationStatus.APPROVED:
                 issues.append(
                     ProposalIssue(
                         code="APPROVED_UNLOCK_FORBIDDEN",
@@ -819,7 +827,7 @@ def _check_grounding(
                     f"{format_pl_number(value, 3)} m. Sprawdź tę wartość."
                 )
             continue
-        if value_origin == "ai_estimation" and field in _DIMENSION_FIELDS:
+        if value_origin == "ai_estimation" and field in _ESTIMABLE_FIELDS:
             warnings.append(
                 f"Wartość „{label}” ({format_pl_number(value, 3)} m) jest szacunkiem AI, a nie pomiarem."
             )
@@ -838,6 +846,19 @@ def _check_grounding(
         )
 
 
+def _recorded_status(target: Any) -> VerificationStatus:
+    return target.height_status if isinstance(target, Room) else target.status
+
+
+def _warn_about_lost_status(target: Any | None, new_status: VerificationStatus, warnings: list[str]) -> None:
+    """The policy already forbids granting these statuses, so any new status lowers them."""
+    if target is not None and _recorded_status(target) in _MEASURED_STATUSES:
+        warnings.append(
+            f"Propozycja zmieni status elementu '{target.id}' z '{_recorded_status(target).value}' "
+            f"na '{new_status.value}', więc pomiar przestanie być traktowany jako wiarygodny."
+        )
+
+
 def _apply_provenance(
     operation: EditOperation, origin: ValueOrigin, index: _ModelIndex, warnings: list[str]
 ) -> EditOperation:
@@ -846,6 +867,9 @@ def _apply_provenance(
     fields = type(operation).model_fields
     prefix = "height_" if operation.operation == "update_room" else ""
     source_field, status_field = f"{prefix}source", f"{prefix}status"
+    if operation.operation == "set_verification_status":
+        target = index.get(_TARGET_KINDS[operation.target_kind], operation.target_id)
+        _warn_about_lost_status(target, operation.new_status, warnings)
     if source_field not in fields:
         return operation
 
@@ -854,17 +878,20 @@ def _apply_provenance(
     own_id = {"update_segment": "segment_id"}.get(operation.operation)
     changes_value = any(data.get(name) is not None for name in _PROVENANCE_FIELDS if name != own_id)
     if not changes_value:
+        if data[status_field] is not None:
+            kind = operation.operation.removeprefix("update_")
+            _warn_about_lost_status(index.get(kind, data.get(f"{kind}_id")), data[status_field], warnings)
         if data[source_field] is not None:
             data[source_field] = None
             warnings.append("Pominięto zmianę źródła danych, ponieważ propozycja nie zmienia żadnego wymiaru.")
         return parse_edit_operation(data)
 
     data[source_field] = MeasurementSource(origin)
+    if origin == "ai_estimation":
+        data[status_field] = VerificationStatus.ESTIMATED
     # add_opening has a contract default, so an unset status cannot be told apart by None alone.
-    if data[status_field] is None or status_field not in operation.model_fields_set:
-        data[status_field] = (
-            VerificationStatus.ESTIMATED if origin == "ai_estimation" else VerificationStatus.UNVERIFIED
-        )
+    elif data[status_field] is None or status_field not in operation.model_fields_set:
+        data[status_field] = VerificationStatus.UNVERIFIED
     # The precision of the replaced measurement does not carry over to a spoken value.
     clear_field, uncertainty_field = f"clear_{prefix}uncertainty", f"{prefix}uncertainty_m"
     if clear_field in fields and data[uncertainty_field] is None:
@@ -877,8 +904,8 @@ def _apply_provenance(
                 continue
             if operation.operation == "update_opening" and kind != "opening":
                 continue
-            status = target.height_status if kind == "room" else target.status
-            if status in (VerificationStatus.MEASURED, VerificationStatus.CROSS_CHECKED):
+            status = _recorded_status(target)
+            if status in _MEASURED_STATUSES:
                 warnings.append(
                     f"Propozycja zastąpi dane elementu '{target.id}' o statusie '{status.value}' "
                     f"wartością niezmierzoną."

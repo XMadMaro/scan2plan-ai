@@ -794,17 +794,26 @@ class WorkspaceStore:
         An existing file is never replaced: the user may have corrected its text.
         """
         target = self.transcript_path(transcript.transcript_id)
-        if target.exists():
-            raise WorkspaceConflictError(
-                "FILE_ALREADY_EXISTS", f"Transkrypcja '{self.to_relative_posix(target)}' już istnieje."
-            )
+        payload_bytes = (transcript.model_dump_json(indent=2) + "\n").encode("utf-8")
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise WorkspaceError("IO_ERROR", "Nie udało się utworzyć katalogu na transkrypcje.") from exc
         _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
-        payload_bytes = (transcript.model_dump_json(indent=2) + "\n").encode("utf-8")
-        _write_atomic(target, payload_bytes, "Nie udało się zapisać transkrypcji w katalogu roboczym.")
+        try:
+            # Exclusive creation reserves the name, so of two simultaneous writers only one can win.
+            target.open("xb").close()
+        except FileExistsError as exc:
+            raise WorkspaceConflictError(
+                "FILE_ALREADY_EXISTS", f"Transkrypcja '{self.to_relative_posix(target)}' już istnieje."
+            ) from exc
+        except OSError as exc:
+            raise WorkspaceError("IO_ERROR", "Nie udało się utworzyć pliku transkrypcji.") from exc
+        try:
+            _write_atomic(target, payload_bytes, "Nie udało się zapisać transkrypcji w katalogu roboczym.")
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
         return target
 
     def transcript_path(self, transcript_id: str) -> Path:

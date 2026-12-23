@@ -87,7 +87,7 @@ class _GeminiClient:
     def generate(self, payload: Mapping[str, Any]) -> str:
         """Send one stateless request and return the text of the finished answer."""
         # Without store=false Google keeps the request and the answer (55 days on the paid tier).
-        body = {"model": self.model, "store": False, **payload}
+        body = {**payload, "model": self.model, "store": False}
         try:
             status, raw = exchange_json(
                 _open_connection(),

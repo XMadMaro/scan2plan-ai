@@ -8,8 +8,10 @@ as the place of recording) and any video track are left behind.
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import subprocess
+import threading
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,6 +31,7 @@ MAX_RECORDING_DURATION_S: int = 600
 SAMPLE_RATE_HZ: int = 16_000
 FFMPEG_TIMEOUT_S: float = 120.0
 FFMPEG_MEMORY_BYTES: int = 2 * 1024 * 1024 * 1024
+MAX_FFMPEG_MESSAGE_BYTES: int = 64 * 1024
 
 _VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".3gp"})
 
@@ -94,22 +97,40 @@ def _detect_demuxer(header: bytes) -> str | None:
 
 
 def _run_ffmpeg(command: list[str]) -> tuple[int, bytes, bytes]:
-    with subprocess.Popen(
-        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False
-    ) as process:
+    messages = bytearray()
+    read_fd, write_fd = os.pipe()
+
+    def keep_first_messages() -> None:
+        # A damaged file can cause endless messages: read them all, so ffmpeg does not block, but keep few.
+        with open(read_fd, "rb", buffering=0) as stream:
+            while chunk := stream.read(65536):
+                messages.extend(chunk[: MAX_FFMPEG_MESSAGE_BYTES - len(messages)])
+
+    reader = threading.Thread(target=keep_first_messages, daemon=True)
+    reader.start()
+    try:
+        process = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=write_fd, shell=False
+        )
+    finally:
+        os.close(write_fd)  # the reader ends when ffmpeg closes the last copy
+    with process:
         try:
             if resource is not None and hasattr(resource, "prlimit"):
                 try:
+                    # Set just after the start: ffmpeg allocates nothing large before it, and
+                    # ``preexec_fn`` is not safe in a program with threads.
                     resource.prlimit(
                         process.pid, resource.RLIMIT_AS, (FFMPEG_MEMORY_BYTES, FFMPEG_MEMORY_BYTES)
                     )
                 except ProcessLookupError:
                     pass  # already finished
-            stdout, stderr = process.communicate(timeout=FFMPEG_TIMEOUT_S)
+            stdout, _ = process.communicate(timeout=FFMPEG_TIMEOUT_S)
         except BaseException:
             process.kill()
             raise
-    return process.returncode, stdout, stderr
+    reader.join()
+    return process.returncode, stdout, bytes(messages)
 
 
 def _decode(path: Path, demuxer: str) -> tuple[bytes, bool]:

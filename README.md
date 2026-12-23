@@ -28,7 +28,7 @@ pip install --upgrade pip
 pip install -e ".[web,dev]"
 ```
 
-Uruchomienie pełnego zestawu testów (683 testy: regresja v0.1–v0.4 + propozycje AI 005A + nagrania i Gemini 005B + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`):
+Uruchomienie pełnego zestawu testów (722 testy: regresja v0.1–v0.4 + propozycje AI 005A + nagrania i Gemini 005B + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`). W świeżej kopii 1 test w `tests/test_scene.py` jest pomijany (`skipped`), bo korzysta z pliku tworzonego w `output/` przez polecenia podkładu poniżej:
 
 ```bash
 pytest -v
