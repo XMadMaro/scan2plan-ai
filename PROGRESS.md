@@ -2,7 +2,7 @@
 
 - **Aktualna wersja**: v0.4 – Interactive Editor (`ZATWIERDZONY`, `__version__="0.4.0"` — podetapy **004A–004D** ukończone i odebrane przez użytkownika)
 - **Aktualne zadanie**: `tasks/005-audio-and-ai.md` (v0.5 – Audio and AI) — **005A i 005B `REVIEW`**, 005C–005D nierozpoczęte
-- **Status 005A i 005B**: `REVIEW` — `721 passed, 1 skipped` (+ `24 Vitest` z commitu `4ed47b0`, frontend bez zmian); niezależny audyt read-only commitu `2062e60`: 0 CRITICAL, 0 HIGH, 4 MEDIUM, 6 LOW – uwagi do kodu poprawione, re-audyt **niewykonany**; brak próby z prawdziwym modelem (Ollama ani Gemini)
+- **Status 005A i 005B**: `REVIEW` — `732 passed, 1 skipped` (+ `24 Vitest` z commitu `4ed47b0`, frontend bez zmian); niezależny audyt read-only commitu `2062e60`: 0 CRITICAL, 0 HIGH, 4 MEDIUM, 6 LOW – re-audyt `f19360f`: 9/9 uwag do kodu zamknięte; brak próby z prawdziwym modelem (Ollama ani Gemini)
 - **Status v0.4**: ZATWIERDZONY (v0.4.0 — **`157 pytest` + `24 Vitest` + `tsc -b` + `vite build`** zielone; niezależne audyty/re-audyty read-only **004A `12/12`, 004B `17/17 + 2/2`, 004C `12/12 + #N1/#N2`, 004D `11/11 + 9/9` CLOSED**; przeglądarka live `0 błędów`)
 
 ## Wykonane funkcje
@@ -144,7 +144,8 @@
 - `audio.py`, `gemini_adapter.py`, zapis transkrypcji w `workspace.py`, polecenia `transcribe` i `propose`. Dowody i ograniczenia: `tasks/005-audio-and-ai.md`, sekcja 5.
 - `workspace.py`: trzy zapisy atomowe korzystają teraz z jednej funkcji. `llm_adapter.py`: wydzielono wspólne wysyłanie zapytań; zachowanie adaptera Ollama bez zmian.
 - Po niezależnym audycie poprawiono uwagi 1–9 (`tests/test_audit_005b_fixes.py`); szczegóły: `tasks/005-audio-and-ai.md`, sekcja 5.5.
+- Decyzja po re-audycie: AI nie wymyśla żadnych wymiarów nieobecnych w notatce (`tests/test_ai_no_guessed_dimensions.py`).
 
 ## Następny krok
 - Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`).
-- Odbiór **005A i 005B**: re-audyt poprawek na gałęzi z PR oraz próba Gemini na prawdziwych nagraniach z kluczem użytkownika. **005C** dopiero po osobnej zgodzie użytkownika.
+- Odbiór **005A i 005B**: próba Gemini na prawdziwych nagraniach z kluczem użytkownika. **005C** dopiero po osobnej zgodzie użytkownika.

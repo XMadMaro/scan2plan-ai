@@ -12,7 +12,7 @@ Policy enforced here on top of the 004A engine (which would accept some of it fr
 - no ``approved`` / ``measured`` / ``cross_checked`` status and no unlocking of APPROVED elements,
 - provenance limited to ``user_statement`` or ``ai_estimation``,
 - no change of ``structural_type``,
-- values that move geometry must be literally present in the quoted statement.
+- every dimension must be literally present in the quoted statement.
 """
 
 from __future__ import annotations
@@ -373,8 +373,8 @@ _DIMENSION_FIELDS = frozenset(
         "height_uncertainty_m",
     }
 )
-# A model may estimate a dimension, but not claim how precise its own estimate is.
-_ESTIMABLE_FIELDS = _DIMENSION_FIELDS - {"uncertainty_m", "height_uncertainty_m"}
+# Optional dimensions of a new opening: a guess is dropped and the value stays unknown.
+_OPTIONAL_OPENING_FIELDS = ("height_m", "sill_height_m")
 # Fields whose change makes the element's source/status describe the new statement.
 _PROVENANCE_FIELDS = _GEOMETRY_FIELDS | _DIMENSION_FIELDS | {"segment_id", "reference_vertex_id"}
 
@@ -799,6 +799,24 @@ def _check_ambiguity(payload: Mapping[str, Any], questions: _Questions) -> bool:
     return False
 
 
+def _drop_guessed_options(
+    operation: EditOperation, origin: ValueOrigin, spoken: list[_SpokenLength], warnings: list[str]
+) -> EditOperation:
+    """Leave optional dimensions of a new opening unknown when the model admits it guessed them."""
+    if operation.operation != "add_opening" or origin != "ai_estimation":
+        return operation
+    guessed = [
+        field
+        for field in _OPTIONAL_OPENING_FIELDS
+        if (value := getattr(operation, field)) is not None and _find_spoken(field, value, spoken) is None
+    ]
+    warnings.extend(
+        f"W wypowiedzi nie podano wymiaru „{_FIELD_LABELS[field]}”, więc wartość pozostaje nieznana."
+        for field in guessed
+    )
+    return operation.model_copy(update=dict.fromkeys(guessed))
+
+
 def _check_grounding(
     payload: Mapping[str, Any],
     value_origin: ValueOrigin,
@@ -821,16 +839,16 @@ def _check_grounding(
             continue
         found = _find_spoken(field, value, spoken)
         if found is not None:
+            if value_origin == "ai_estimation":
+                warnings.append(
+                    f"Wartość „{label}” ({format_pl_number(value, 3)} m) to szacunek wynikający z interpretacji AI, "
+                    f"a nie pomiar. Sprawdź, czy dotyczy tego elementu."
+                )
             if not found.unit_given:
                 warnings.append(
                     f"W wypowiedzi nie podano jednostki dla pola „{label}” – przyjęto "
                     f"{format_pl_number(value, 3)} m. Sprawdź tę wartość."
                 )
-            continue
-        if value_origin == "ai_estimation" and field in _ESTIMABLE_FIELDS:
-            warnings.append(
-                f"Wartość „{label}” ({format_pl_number(value, 3)} m) jest szacunkiem AI, a nie pomiarem."
-            )
             continue
         relative = any(item.relative for item in spoken)
         questions.ask(
@@ -1028,6 +1046,8 @@ def evaluate_proposal(
 
     # 3. Missing or ambiguous data
     if operation is not None:
+        spoken = quote.spoken_lengths()
+        operation = _drop_guessed_options(operation, draft.value_origin, spoken, warnings)
         data = operation.model_dump(mode="json")
         _check_references(data, index, questions)
         if _check_ambiguity(data, questions):
@@ -1036,7 +1056,7 @@ def evaluate_proposal(
                     code="NO_CHANGE_SPECIFIED", message_pl="Propozycja nie zawiera żadnej zmiany elementu."
                 )
             )
-        _check_grounding(data, draft.value_origin, quote.spoken_lengths(), index, questions, warnings)
+        _check_grounding(data, draft.value_origin, spoken, index, questions, warnings)
         operation = _apply_provenance(operation, draft.value_origin, index, warnings)
     if draft.referenced_element_id is not None and not index.contains(draft.referenced_element_id):
         questions.ask(

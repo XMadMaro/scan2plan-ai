@@ -44,7 +44,7 @@ def _evaluate(apartment: Apartment, text: str, origin: str = "user_statement", *
 
 # 1. Estimates --------------------------------------------------------------
 
-ESTIMATE = "Kuchnia wydaje się trochę niższa."
+ESTIMATE = "Kuchnia ma na oko 2,6 m wysokości."
 
 
 @pytest.mark.parametrize("claimed", ["unverified", "unknown", "rejected", "estimated"])

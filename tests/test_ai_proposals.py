@@ -209,7 +209,7 @@ def test_renaming_a_room_leaves_height_provenance_untouched(multi: Apartment) ->
 def test_ai_estimation_is_labelled_and_warned(multi: Apartment) -> None:
     result = _evaluate(
         multi,
-        "Kuchnia wydaje się trochę niższa.",
+        "Kuchnia ma na oko 2,6 m wysokości.",
         {"operation": "update_room", "room_id": "room_kuchnia", "height_m": 2.6},
         value_origin="ai_estimation",
     )
