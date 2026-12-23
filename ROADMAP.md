@@ -45,6 +45,7 @@ Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — uko�
 
 ## v0.8 – Property Management
 - SQLite, budynki, lokale, kartoteki, zdjęcia, dokumenty, historia inwentaryzacji i wyszukiwanie.
+- Kontekst działki i budynku z otwartych, lokalnie zapisywanych danych GUGiK / Geoportal (`ULDK` / `BDOT10k` / ortofotomapa, orientacja północ–południe, status `unverified` – bez kluczy płatnych API).
 
 ## v0.9 – Quantity Takeoff
 - Powierzchnie podłóg, sufitów i ścian netto (po odjęciu otworów).
@@ -69,3 +70,5 @@ Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — uko�
 ## v3.0 – Shared Geometry and BIM
 - Ocena Rust + WebAssembly + PyO3 (współdzielony silnik geometryczny).
 - IFC (`IfcOpenShell`), BIM, Three.js, cyfrowy model budynków.
+- Bryła 3D budynku (zewnętrzna): lokalny import otwartych danych `CityGML LoD1/LoD2` oraz weryfikacja chmurą punktów `ALS LiDAR` (`.laz`) z Geoportalu/GUGiK (zgodne z `local-first`, legalny eksport lokalny, status `unverified` – nie zastępuje pomiaru geodezyjnego).
+- Opcjonalne tło poglądowe online: Google Maps Photorealistic 3D Tiles (wyłącznie jako niecache'owany podgląd wizualny z osobnym kluczem API; zakaz trwałego zapisu/ekstrakcji siatki 3D i użycia jako źródła prawdy geometrycznej).
