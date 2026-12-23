@@ -1,6 +1,6 @@
 # ROADMAP.md – Scan2Plan AI
 
-Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — ukończono **TASK 004A–004D**; następny etap: **v0.5 – Audio and AI**).
+Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — ukończono **TASK 004A–004D**; w toku: **v0.5 – Audio and AI**, podetap **005A** w `REVIEW`).
 
 ## v0.1 – Geometry Core `[UKOŃCZONY – REVIEW]`
 - Python 3.12, Pydantic v2, JSON, Shapely.
@@ -30,7 +30,9 @@ Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — uko�
 - **004C `[ZATWIERDZONY]`**: Frontend `frontend/` (React 19 + TypeScript `strict` + Vite 6 + Tailwind CSS v4 + lokalne prymitywy w konwencji shadcn/ui + Lucide + natywny `<svg>` z `data-*-id`), działanie 100% offline po buildzie, układ 4-panelowy, formularze 11 operacji z obsługą `,`/`.`, wyrównana nakładka `proposed_scene`, `Undo/Redo`, skróty klawiaturowe, ochrona niezapisanych zmian i `EXTERNAL_FILE_CONFLICT`.
 - **004D `[ZATWIERDZONY]`**: Kreator nowego projektu (`draft.py`, oddzielony `Draft` od `Apartment`): Prostokąt / Nieregularny / Dalmierz (triangulacja) / Podkład archiwalny (import PDF·PNG·JPG·DXF → kalibracja 2-punktowa + pomiary kontrolne → obrys wielu pokoi, przyciąganie opcjonalne i domyślnie wyłączone), upload JSON base64 bez `python-multipart`, obrys z podkładu zawsze `archival` + `UNVERIFIED`.
 
-## v0.5 – Audio and AI
+## v0.5 – Audio and AI `[W TOKU]`
+- **005A `[REVIEW]`**: kontrakty i walidator propozycji AI, adapter Ollama tylko przez loopback (`tasks/005-audio-and-ai.md`).
+- **005B–005D `[NIEROZPOCZĘTE]`**: lokalna transkrypcja, endpointy FastAPI, panel asystenta.
 - Nagrania głosowe i audio z filmów.
 - Lokalna transkrypcja (`faster-whisper`) i lokalny LLM (Ollama / `llama.cpp`).
 - Structured JSON, powiązanie wypowiedzi z elementami, propozycje operacji i zatwierdzanie przez użytkownika.
