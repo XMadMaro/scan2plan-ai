@@ -28,6 +28,7 @@ from scan2plan.llm_adapter import (
     NonLocalLlmError,
     OllamaProposalExtractor,
     ProposalExtractor,
+    SYSTEM_PROMPT,
     build_context_summary,
     parse_extractor_response,
     validate_loopback_base_url,
@@ -351,3 +352,8 @@ def test_context_summary_is_json_and_selected_element_must_exist(multi: Apartmen
 
 def test_custom_extractor_satisfies_protocol(multi: Apartment) -> None:
     assert isinstance(OllamaProposalExtractor(model="m"), ProposalExtractor)
+
+
+def test_system_prompt_guides_update_wall_and_forbids_zero_placeholders() -> None:
+    assert "update_wall" in SYSTEM_PROMPT and "wall_ids" in SYSTEM_PROMPT
+    assert "nie wstawiaj 0" in SYSTEM_PROMPT.lower()

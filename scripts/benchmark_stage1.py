@@ -42,6 +42,8 @@ from scan2plan.audio import RecordingError, Transcriber, prepare_recording, tran
 from scan2plan.gemini_adapter import (
     DEFAULT_PROPOSAL_MODEL,
     DEFAULT_TRANSCRIPTION_MODEL,
+    GeminiKeyError,
+    GeminiLimitError,
     GeminiProposalExtractor,
     GeminiTranscriber,
 )
@@ -294,6 +296,14 @@ def _classify_actual_outcome(evaluated: EvaluatedProposalBatch) -> str:
     return "empty_refusal"
 
 
+def _to_plain_json(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(k): _to_plain_json(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_plain_json(v) for v in value]
+    return value
+
+
 def score_case(
     case: Mapping[str, Any],
     batch: AiProposalBatch,
@@ -399,6 +409,24 @@ def score_case(
         q.text_pl for a in evaluated.assessments for q in a.proposal.clarification_questions
     ]
     warnings_text = [w for a in evaluated.assessments for w in a.proposal.warnings]
+    issues_list = [
+        {"code": issue.code, "message_pl": issue.message_pl, "affected_element_id": issue.affected_element_id}
+        for issue in evaluated.issues
+    ] + [
+        {"code": issue.code, "message_pl": issue.message_pl, "affected_element_id": issue.affected_element_id}
+        for a in evaluated.assessments
+        for issue in a.proposal.issues
+    ]
+    raw_proposals = [
+        {
+            "operation": _to_plain_json(draft.operation),
+            "value_origin": draft.value_origin,
+            "raw_source_excerpt": draft.raw_source_excerpt,
+            "referenced_element_id": draft.referenced_element_id,
+            "validator_status": assessment.proposal.status.value,
+        }
+        for draft, assessment in zip(batch.proposals, evaluated.assessments)
+    ]
 
     return {
         "id": case["id"],
@@ -419,6 +447,8 @@ def score_case(
         "raw_model_invented_dimensions": raw_invented,
         "leaked_invented_dimensions": leaked_invented,
         "ready_operations": ready_ops,
+        "raw_proposals": raw_proposals,
+        "issues": issues_list,
         "questions": questions_text,
         "historical_declarations": [
             {"subject": d.subject, "excerpt": d.raw_source_excerpt}
@@ -435,8 +465,12 @@ def run_text_benchmark(
     extractor: ProposalExtractor,
     provider_label: str,
     model_label: str,
+    delay_s: float = 0.0,
 ) -> dict[str, Any]:
     """Run all text benchmark cases through the extractor and real deterministic validator."""
+    if not _is_finite_number(delay_s) or float(delay_s) < 0.0:
+        raise BenchmarkError("Parametr --delay musi być nieujemną liczbą skończoną (sekundy).")
+    delay = float(delay_s)
     apartment, validation = load_and_validate_json(apartment_path)
     if apartment is None or not validation.is_valid:
         raise BenchmarkError(
@@ -446,8 +480,11 @@ def run_text_benchmark(
 
     context = build_context_summary(apartment)
     case_results: list[dict[str, Any]] = []
+    aborted_reason: str | None = None
 
-    for case in cases:
+    for idx, case in enumerate(cases):
+        if idx > 0 and delay > 0.0:
+            time.sleep(delay)
         transcript = FieldNoteTranscript(
             transcript_id=str(case["id"]),
             text=str(case["text"]),
@@ -494,11 +531,18 @@ def run_text_benchmark(
                     "warnings": [],
                 }
             )
+            if isinstance(exc, (GeminiKeyError, GeminiLimitError)):
+                aborted_reason = str(exc)
+                break
 
-    total = len(case_results)
+    executed = len(case_results)
     total_latency = sum(r["latency_s"] for r in case_results)
     summary = {
-        "total_cases": total,
+        "total_cases": len(cases),
+        "executed_cases": executed,
+        "skipped_cases": len(cases) - executed,
+        "aborted_early": aborted_reason is not None,
+        "aborted_reason": aborted_reason,
         "passed_cases": sum(1 for r in case_results if r["passed"]),
         "failed_cases": sum(1 for r in case_results if not r["passed"] and r["error"] is None),
         "error_cases": sum(1 for r in case_results if r["error"] is not None),
@@ -509,7 +553,7 @@ def run_text_benchmark(
         "raw_model_invented_dimensions": sum(r["raw_model_invented_dimensions"] for r in case_results),
         "leaked_invented_dimensions": sum(r["leaked_invented_dimensions"] for r in case_results),
         "latency_total_s": round(total_latency, 3),
-        "latency_avg_s": round(total_latency / total, 3) if total else 0.0,
+        "latency_avg_s": round(total_latency / executed, 3) if executed else 0.0,
     }
     return {
         "kind": "text_benchmark",
@@ -536,10 +580,16 @@ def render_text_report_md(report: Mapping[str, Any]) -> str:
         f"- **Próby wymyślonych wymiarów (zatrzymane przez walidator):** {s['raw_model_invented_dimensions']}",
         f"- **Wymyślone wymiary w `ready_for_preview` (cel: 0):** **{s['leaked_invented_dimensions']}**",
         f"- **Czas całkowity / średni:** {s['latency_total_s']:.2f} s / {s['latency_avg_s']:.2f} s",
-        "",
-        "| ID | Kategoria | Oczekiwano | Wynik | Status | Pytania | Próby wymyśleń | Wycieki | Czas [s] | Uwagi |",
-        "|---|---|---|---|---|---:|---:|---:|---:|---|",
     ]
+    if s.get("aborted_early"):
+        lines.append(f"- **Przerwano wcześniej:** {s['aborted_reason']} (pominięto: {s['skipped_cases']})")
+    lines.extend(
+        [
+            "",
+            "| ID | Kategoria | Oczekiwano | Wynik | Status | Pytania | Próby wymyśleń | Wycieki | Czas [s] | Uwagi |",
+            "|---|---|---|---|---|---:|---:|---:|---:|---|",
+        ]
+    )
     for item in report["cases"]:
         status = "ERROR" if item["error"] else ("PASS" if item["passed"] else "FAIL")
         note = "; ".join(item["reasons"]) if item["reasons"] else ""
@@ -599,6 +649,7 @@ def run_audio_benchmark(
 
     live_transcriber = transcriber
     records: list[dict[str, Any]] = []
+    aborted_reason: str | None = None
 
     for rel in rel_files:
         row: dict[str, Any] = {
@@ -664,6 +715,9 @@ def run_audio_benchmark(
                 row["transcribe_status"] = "error"
                 row["error"] = str(exc)
                 records.append(row)
+                if isinstance(exc, (GeminiKeyError, GeminiLimitError)):
+                    aborted_reason = str(exc)
+                    break
                 continue
 
         assert transcript is not None
@@ -708,11 +762,19 @@ def run_audio_benchmark(
                 }
             except (LlmAdapterError, ValueError) as exc:
                 row["error"] = f"Błąd propozycji: {exc}"
+                if isinstance(exc, (GeminiKeyError, GeminiLimitError)):
+                    records.append(row)
+                    aborted_reason = str(exc)
+                    break
 
         records.append(row)
 
     summary = {
-        "total_files": len(records),
+        "total_files": len(rel_files),
+        "processed_files": len(records),
+        "skipped_files": len(rel_files) - len(records),
+        "aborted_early": aborted_reason is not None,
+        "aborted_reason": aborted_reason,
         "decoded_ok": sum(1 for r in records if r["decode_status"] == "ok"),
         "decoded_error": sum(1 for r in records if r["decode_status"] != "ok"),
         "transcribed_new": sum(1 for r in records if r["transcribe_status"] == "transcribed"),
@@ -745,10 +807,16 @@ def render_audio_report_md(report: Mapping[str, Any]) -> str:
         f"- **Pliki:** {s['total_files']} (zdekodowane OK: {s['decoded_ok']}, błędy dekodowania: {s['decoded_error']})",
         f"- **Transkrypcje:** nowe: {s['transcribed_new']}, z cache: {s['transcribed_cached']}, błędy: {s['transcribe_errors']}",
         f"- **Cyfry w transkrypcji:** z cyframi: {s['with_digits']}, bez cyfr: {s['without_digits']}",
-        "",
-        "| Plik | Typ | Czas [s] | Dekodowanie | Transkrypcja | Cyfry | Błąd / Uwagi |",
-        "|---|---|---:|---|---|---|---|",
     ]
+    if s.get("aborted_early"):
+        lines.append(f"- **Przerwano wcześniej:** {s['aborted_reason']} (pominięto: {s['skipped_files']})")
+    lines.extend(
+        [
+            "",
+            "| Plik | Typ | Czas [s] | Dekodowanie | Transkrypcja | Cyfry | Błąd / Uwagi |",
+            "|---|---|---:|---|---|---|---|",
+        ]
+    )
     for item in report["recordings"]:
         dur = f"{item['duration_s']:.1f}" if item["duration_s"] is not None else "—"
         digits = "—" if item["has_digits"] is None else ("tak" if item["has_digits"] else "nie")
@@ -935,6 +1003,8 @@ def _cmd_text(args: argparse.Namespace) -> int:
             raise BenchmarkError("Parametr --limit musi być dodatnią liczbą całkowitą.")
         cases = cases[: args.limit]
 
+    if not _is_finite_number(args.delay) or float(args.delay) < 0.0:
+        raise BenchmarkError("Parametr --delay musi być nieujemną liczbą skończoną (sekundy).")
     extractor, model_label = _build_extractor(
         args.provider, args.model, ollama_url=args.ollama_url, timeout_s=args.timeout
     )
@@ -945,6 +1015,7 @@ def _cmd_text(args: argparse.Namespace) -> int:
         extractor=extractor,
         provider_label=args.provider,
         model_label=model_label,
+        delay_s=float(args.delay),
     )
 
     stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1050,6 +1121,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_text.add_argument("--model", default=None, help="Nazwa modelu (np. gemini-3.5-flash-lite, qwen2.5:7b).")
     p_text.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL, help="Lokalny adres Ollama (tylko loopback).")
     p_text.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="Limit czasu na przypadek [s].")
+    p_text.add_argument("--delay", type=float, default=0.0, help="Opóźnienie [s] między kolejnymi przypadkami (np. 4.5 dla limitu RPM).")
     p_text.add_argument("--case", default=None, help="Lista ID przypadków oddzielona przecinkami.")
     p_text.add_argument("--limit", type=int, default=None, help="Ogranicz do pierwszych N przypadków.")
     p_text.add_argument("--out", default=None, help="Katalog zapisu raportów JSON/MD (musi być poza repo Git).")

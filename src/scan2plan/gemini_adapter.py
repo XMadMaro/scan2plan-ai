@@ -122,8 +122,9 @@ class _GeminiClient:
         return _output_text(data)
 
     def _http_error(self, status: int, raw: bytes) -> LlmAdapterError:
+        reason = _error_reason(_error_object(raw))
         detail = f"HTTP {status}{_error_code(raw)}"
-        if status in (401, 403):
+        if status in (401, 403) or reason in _KEY_ERROR_REASONS:
             return GeminiKeyError(f"Gemini odrzuciło klucz ze zmiennej {API_KEY_ENV} ({detail}).")
         if status == 402:
             return GeminiLimitError(f"Na koncie Gemini skończyły się środki ({detail}).")
@@ -136,13 +137,60 @@ class _GeminiClient:
         return LlmResponseError(f"Gemini odrzuciło zapytanie ({detail}).")
 
 
-def _error_code(raw: bytes) -> str:
-    """Machine-readable code only; the server's free text is not shown."""
+_KEY_ERROR_REASONS = frozenset(
+    {
+        "API_KEY_INVALID",
+        "API_KEY_EXPIRED",
+        "API_KEY_SERVICE_BLOCKED",
+        "API_KEY_HTTP_REFERRER_BLOCKED",
+        "API_KEY_IP_ADDRESS_BLOCKED",
+        "API_KEY_ANDROID_APP_BLOCKED",
+        "API_KEY_IOS_APP_BLOCKED",
+    }
+)
+
+
+def _error_object(raw: bytes) -> Mapping[str, Any] | None:
+    """Return the first structured ``error`` mapping from dict or list payloads."""
     try:
-        code = strict_json(raw)["error"]["code"]
-    except (LlmResponseError, KeyError, TypeError, IndexError):
+        data = strict_json(raw)
+    except LlmResponseError:
+        return None
+    entry = data[0] if isinstance(data, list) and data else data
+    if not isinstance(entry, dict):
+        return None
+    error = entry.get("error")
+    return error if isinstance(error, dict) else None
+
+
+def _error_reason(error: Mapping[str, Any] | None) -> str | None:
+    if error is None:
+        return None
+    details = error.get("details")
+    if isinstance(details, list):
+        for item in details:
+            if isinstance(item, dict):
+                reason = item.get("reason")
+                if isinstance(reason, str) and re.fullmatch(r"[A-Z0-9_]{1,60}", reason):
+                    return reason
+    return None
+
+
+def _error_code(raw: bytes) -> str:
+    """Machine-readable code/reason/status only; the server's free text is not shown."""
+    error = _error_object(raw)
+    if error is None:
         return ""
-    return f", {code}" if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,60}", code) else ""
+    reason = _error_reason(error)
+    if reason is not None:
+        return f", {reason}"
+    code = error.get("code")
+    if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,60}", code):
+        return f", {code}"
+    status_name = error.get("status")
+    if isinstance(status_name, str) and re.fullmatch(r"[A-Z_]{1,60}", status_name):
+        return f", {status_name}"
+    return ""
 
 
 def _output_text(data: Mapping[str, Any]) -> str:
@@ -196,50 +244,61 @@ class GeminiTranscriber:
         )
 
 
-def _flatten_operation_properties() -> dict[str, Any]:
-    """Flatten AI-fillable fields from all EditOperation contracts into one JSON Schema object map."""
-    raw_props: dict[str, dict[str, Any]] = {}
+def _clean_schema_property(prop: Mapping[str, Any], defs: Mapping[str, Any]) -> dict[str, Any]:
+    """Strip Pydantic nesting ($ref / nullable anyOf) and metadata down to Gemini-safe JSON Schema."""
+    resolved = prop
+    if "$ref" in resolved:
+        resolved = defs.get(resolved["$ref"].rsplit("/", 1)[-1], resolved)
+    elif "anyOf" in resolved:
+        non_null = [item for item in resolved["anyOf"] if item != {"type": "null"}]
+        if len(non_null) == 1:
+            inner = non_null[0]
+            if "$ref" in inner:
+                inner = defs.get(inner["$ref"].rsplit("/", 1)[-1], inner)
+            resolved = inner
+    clean: dict[str, Any] = {k: v for k, v in resolved.items() if k in ("type", "enum", "items")}
+    if clean.get("type") == "array" and isinstance(clean.get("items"), dict):
+        clean["items"] = {k: v for k, v in clean["items"].items() if k in ("type", "enum")}
+    return clean
+
+
+def _operation_branches() -> list[dict[str, Any]]:
+    """Build one stripped JSON Schema object per EditOperation contract.
+
+    Each branch sets ``additionalProperties: false`` so a lite model cannot emit fields from a
+    different operation (e.g. ``vertex_id``/``width_m`` inside ``update_room``), while keeping only
+    ``operation`` required so missing dimensions remain omittable instead of being guessed.
+    """
+    branches: list[dict[str, Any]] = []
     for contract in get_args(get_args(EditOperation)[0]):
         cschema = contract.model_json_schema()
         cdefs = cschema.get("$defs", {})
+        op_name = contract.model_fields["operation"].default
+        props: dict[str, Any] = {"operation": {"type": "string", "enum": [op_name]}}
         for name, prop in cschema.get("properties", {}).items():
-            if name in _PROGRAM_FIELDS or name.startswith("clear_") or name in raw_props:
+            if name in _PROGRAM_FIELDS or name.startswith("clear_"):
                 continue
-            if "$ref" in prop:
-                prop = cdefs.get(prop["$ref"].rsplit("/", 1)[-1], prop)
-            elif "anyOf" in prop:
-                non_null = [item for item in prop["anyOf"] if item != {"type": "null"}]
-                if len(non_null) == 1:
-                    inner = non_null[0]
-                    if "$ref" in inner:
-                        inner = cdefs.get(inner["$ref"].rsplit("/", 1)[-1], inner)
-                    prop = inner
-            clean: dict[str, Any] = {k: v for k, v in prop.items() if k in ("type", "enum", "items")}
-            if clean.get("type") == "array" and isinstance(clean.get("items"), dict):
-                clean["items"] = {k: v for k, v in clean["items"].items() if k in ("type", "enum")}
+            if op_name == "add_opening" and name == "opening_id":
+                continue
+            clean = _clean_schema_property(prop, cdefs)
             if name == "new_status" and isinstance(clean.get("enum"), list):
                 clean["enum"] = [s for s in clean["enum"] if s not in AI_FORBIDDEN_STATUSES]
-            raw_props[name] = clean
-    return dict(sorted(raw_props.items()))
+            props[name] = clean
+        branches.append(
+            {
+                "type": "object",
+                "properties": props,
+                "required": ["operation"],
+                "additionalProperties": False,
+            }
+        )
+    return branches
 
 
 def _proposal_schema() -> dict[str, Any]:
-    """Shared schema declaring all operation names and AI-fillable fields flatly.
-
-    Gemini's structured-output decoder omits undeclared keys when only ``additionalProperties: true``
-    is provided, while a full 11-way union can exceed accepted schema complexity.
-    """
+    """Shared schema using a stripped 11-branch ``anyOf`` union for ``operation``."""
     schema = _response_format()
-    names = [c.model_fields["operation"].default for c in get_args(get_args(EditOperation)[0])]
-    schema["$defs"]["AiProposalDraft"]["properties"]["operation"] = {
-        "type": "object",
-        "properties": {
-            "operation": {"type": "string", "enum": names},
-            **_flatten_operation_properties(),
-        },
-        "required": ["operation"],
-        "additionalProperties": False,
-    }
+    schema["$defs"]["AiProposalDraft"]["properties"]["operation"] = {"anyOf": _operation_branches()}
     return schema
 
 
@@ -261,7 +320,7 @@ class GeminiProposalExtractor:
                     "mime_type": "application/json",
                     "schema": _proposal_schema(),
                 },
-                "generation_config": {"max_output_tokens": MAX_OUTPUT_TOKENS},
+                "generation_config": {"max_output_tokens": MAX_OUTPUT_TOKENS, "temperature": 0},
             }
         )
         return parse_extractor_response(

@@ -303,13 +303,14 @@ Zasady:
 1. Nie obliczaj i nie zgaduj wymiarów, współrzędnych ani identyfikatorów. Używaj tylko identyfikatorów z "context".
    Nie wstawiaj typowych wymiarów drzwi, okien ani ścian.
    W "add_opening" pomiń "opening_id" – nada go program.
-2. Jeżeli brakuje wartości lub nie wiadomo, o który element chodzi, pomiń to pole i dodaj pytanie po polsku.
+2. Jeżeli brakuje wartości lub nie wiadomo, o który element chodzi, nie wstawiaj 0 – pomiń brakujące pola albo nie twórz operacji i dodaj pytanie po polsku w "clarification_questions".
 3. "raw_source_excerpt" to dosłowny cytat z notatki zawierający wszystkie użyte liczby.
 4. "value_origin": "user_statement", gdy notatka wprost podaje wartość dla tego elementu; "ai_estimation", gdy to Twoja
    interpretacja. W obu przypadkach liczba musi paść w notatce.
 5. Wymiary podawaj w metrach. Nie podawaj statusu, źródła ani rewizji.
 6. Nie zmieniaj "structural_type".
 7. Opis dawnego stanu (np. „tu kiedyś była ściana”) zapisz w "historical_declarations", a nie jako operację.
+8. Gdy zmieniasz grubość fizycznej ściany i segment ma niepuste "wall_ids", użyj "update_wall".
 
 Pole "operation" to obiekt z kluczem "operation" (nazwa) i polami tej operacji. Znak ? oznacza pole opcjonalne:
 {_describe_operations()}

@@ -27,6 +27,7 @@ from scan2plan.ai_proposals import (
     HistoricalDeclarationDraft,
 )
 from scan2plan.audio import PreparedRecording, transcript_id_for
+from scan2plan.gemini_adapter import GeminiKeyError
 from scan2plan.llm_adapter import ContextSummary, LlmUnavailableError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -591,4 +592,86 @@ def test_hygiene_and_security_guards_block_unsafe_cli_invocations(
     assert bench.main(["init", "--dir", str(empty_ws)]) == 0
     assert bench.main(["audio", "--workspace", str(empty_ws), "--dry-run"]) == 0
     assert "Pliki:** 0" in capsys.readouterr().out
+
+
+def test_text_benchmark_aborts_immediately_on_key_error() -> None:
+    bench = _load_benchmark_module()
+    cases = bench.load_cases(CASES_PATH)[:4]
+    extractor = _FakeExtractor(
+        {
+            cases[0]["id"]: GeminiKeyError("Gemini odrzuciło klucz (HTTP 400, API_KEY_INVALID)."),
+            cases[1]["id"]: _ideal_batch_for_case(cases[1]),
+            cases[2]["id"]: _ideal_batch_for_case(cases[2]),
+            cases[3]["id"]: _ideal_batch_for_case(cases[3]),
+        },
+        model="fake-bad-key",
+    )
+    report = bench.run_text_benchmark(
+        apartment_path=EXAMPLES_DIR / "apartment_multi_room.json",
+        cases=cases,
+        extractor=extractor,
+        provider_label="gemini",
+        model_label="fake-bad-key",
+    )
+    assert extractor.calls == [cases[0]["id"]]
+    assert report["summary"]["total_cases"] == 4
+    assert report["summary"]["error_cases"] == 1
+    assert report["summary"]["skipped_cases"] == 3
+    assert report["summary"]["aborted_early"] is True
+    md = bench.render_text_report_md(report)
+    assert "Przerwano wcześniej" in md
+    assert "pominięto: 3" in md
+
+
+@needs_ffmpeg
+def test_audio_benchmark_aborts_immediately_on_key_error(tmp_path: Path) -> None:
+    bench = _load_benchmark_module()
+    ws = tmp_path / "scan2plan_bad_key"
+    assert bench.main(["init", "--dir", str(ws)]) == 0
+    _write_wav(ws / "recordings" / "a.wav", duration_s=0.5)
+    _write_wav(ws / "recordings" / "b.wav", duration_s=0.5)
+
+    class _BadKeyTranscriber:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def transcribe(self, recording: PreparedRecording) -> FieldNoteTranscript:
+            self.calls += 1
+            raise GeminiKeyError("Gemini odrzuciło klucz (HTTP 400, API_KEY_INVALID).")
+
+    transcriber = _BadKeyTranscriber()
+    report = bench.run_audio_benchmark(
+        workspace=ws,
+        dry_run=False,
+        transcriber=transcriber,
+        extractor=None,
+        apartment_path=None,
+    )
+    assert transcriber.calls == 1
+    assert report["summary"]["aborted_early"] is True
+    assert report["summary"]["skipped_files"] == 1
+
+
+def test_text_benchmark_delay_sleeps_between_cases_only_and_rejects_invalid(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bench = _load_benchmark_module()
+    sleeps: list[float] = []
+    monkeypatch.setattr(bench.time, "sleep", sleeps.append)
+
+    cases = bench.load_cases(CASES_PATH)[:3]
+    extractor = _FakeExtractor({c["id"]: _ideal_batch_for_case(c) for c in cases}, model="fake-delay")
+    report = bench.run_text_benchmark(
+        apartment_path=EXAMPLES_DIR / "apartment_multi_room.json",
+        cases=cases,
+        extractor=extractor,
+        provider_label="fake",
+        model_label="fake-delay",
+        delay_s=4.5,
+    )
+    assert report["summary"]["passed_cases"] == 3
+    assert sleeps == [4.5, 4.5]
+
+    assert bench.main(["text", "--delay", "-1", "--out", str(REPO_ROOT.parent / "unused_delay_out")]) == 1
+    assert "delay" in capsys.readouterr().err.lower()
 

@@ -252,36 +252,60 @@ def test_schema_names_every_operation_and_no_other(server: FakeGemini, multi: Ap
     response_format = server.seen[0][2]["response_format"]
     assert (response_format["type"], response_format["mime_type"]) == ("text", "application/json")
     operation = response_format["schema"]["$defs"]["AiProposalDraft"]["properties"]["operation"]
+    branches = operation["anyOf"]
     names = {c.model_fields["operation"].default for c in get_args(get_args(EditOperation)[0])}
-    assert set(operation["properties"]["operation"]["enum"]) == names and len(names) == 11
-    assert operation["required"] == ["operation"]
+    branch_names = [b["properties"]["operation"]["enum"][0] for b in branches]
+    assert set(branch_names) == names and len(branch_names) == 11
+    assert all(b["required"] == ["operation"] for b in branches)
+    assert server.seen[0][2]["generation_config"]["temperature"] == 0
 
 
-def test_schema_declares_all_ai_fillable_operation_fields_flatly(server: FakeGemini, multi: Apartment) -> None:
-    """Gemini omits undeclared keys when only additionalProperties=True is set."""
+def test_schema_declares_per_operation_anyof_branches_without_cross_fields(
+    server: FakeGemini, multi: Apartment
+) -> None:
+    """Flat merged properties caused gemini-3.5-flash-lite to emit vertex_id/width_m inside update_room."""
     server.reply = lambda: _done(json.dumps(ENVELOPE))
     GeminiProposalExtractor().extract(NOTE, build_context_summary(multi))
     operation = server.seen[0][2]["response_format"]["schema"]["$defs"]["AiProposalDraft"]["properties"]["operation"]
-    props = operation["properties"]
+    assert set(operation) == {"anyOf"}
+    by_name = {b["properties"]["operation"]["enum"][0]: b for b in operation["anyOf"]}
+    forbidden_meta = {"expected_revision", "source", "status", "height_source", "height_status", "structural_type"}
 
-    assert operation["additionalProperties"] is False
-    expected_fields = {
-        name
-        for contract in get_args(get_args(EditOperation)[0])
-        for name in contract.model_fields
-        if name not in {"expected_revision", "source", "status", "height_source", "height_status", "structural_type"}
-        and not name.startswith("clear_")
+    for contract in get_args(get_args(EditOperation)[0]):
+        op_name = contract.model_fields["operation"].default
+        branch = by_name[op_name]
+        props = branch["properties"]
+        assert branch["additionalProperties"] is False
+        assert branch["required"] == ["operation"]
+        assert props["operation"] == {"type": "string", "enum": [op_name]}
+        expected_fields = {
+            name
+            for name in contract.model_fields
+            if name not in forbidden_meta
+            and not name.startswith("clear_")
+            and not (op_name == "add_opening" and name == "opening_id")
+        }
+        assert set(props) == expected_fields
+        for field_name, field_schema in props.items():
+            assert "$ref" not in field_schema, f"Unresolved $ref in {op_name}.{field_name}"
+            assert "anyOf" not in field_schema, f"Nested anyOf in {op_name}.{field_name}"
+
+    update_room_props = by_name["update_room"]["properties"]
+    assert {"room_id", "height_m", "name", "height_uncertainty_m"} <= set(update_room_props)
+    assert "vertex_id" not in update_room_props and "width_m" not in update_room_props
+    assert update_room_props["room_id"] == {"type": "string"}
+    assert update_room_props["height_m"] == {"type": "number"}
+    assert by_name["add_opening"]["properties"]["connects_room_ids"] == {
+        "type": "array",
+        "items": {"type": "string"},
     }
-    assert set(props) == expected_fields
-    assert {"room_id", "height_m", "segment_id", "width_m", "distance_from_ref_m", "connects_room_ids"} <= set(props)
-    assert props["room_id"] == {"type": "string"}
-    assert props["height_m"] == {"type": "number"}
-    assert props["connects_room_ids"] == {"type": "array", "items": {"type": "string"}}
-    assert props["opening_type"] == {"type": "string", "enum": ["door", "window", "passage"]}
-    assert set(props["new_status"]["enum"]).isdisjoint(AI_FORBIDDEN_STATUSES)
-    for field_name, field_schema in props.items():
-        assert "$ref" not in field_schema, f"Unresolved $ref in {field_name}"
-        assert "anyOf" not in field_schema, f"Nested anyOf in {field_name}"
+    assert by_name["add_opening"]["properties"]["opening_type"] == {
+        "type": "string",
+        "enum": ["door", "window", "passage"],
+    }
+    assert set(by_name["set_verification_status"]["properties"]["new_status"]["enum"]).isdisjoint(
+        AI_FORBIDDEN_STATUSES
+    )
 
 
 @pytest.mark.parametrize("content", ["", "nie json", "[]", '{"proposals": [], "extra": 1}', '{"proposals": [NaN]}'])
@@ -326,6 +350,53 @@ def test_known_error_code_is_shown_but_free_text_is_not(server: FakeGemini) -> N
     with pytest.raises(LlmResponseError) as caught:
         GeminiTranscriber().transcribe(RECORDING)
     assert "Zrób" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [
+            {
+                "error": {
+                    "code": 400,
+                    "message": f"API key not valid: {KEY}",
+                    "status": "INVALID_ARGUMENT",
+                    "details": [
+                        {
+                            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                            "reason": "API_KEY_INVALID",
+                            "domain": "googleapis.com",
+                        }
+                    ],
+                }
+            }
+        ],
+        {
+            "error": {
+                "code": 400,
+                "message": "API key not valid.",
+                "status": "INVALID_ARGUMENT",
+                "details": [{"reason": "API_KEY_INVALID"}],
+            }
+        },
+    ],
+)
+def test_http_400_api_key_invalid_raises_gemini_key_error(server: FakeGemini, body: Any) -> None:
+    server.reply = lambda: _reply(body, 400)
+    with pytest.raises(GeminiKeyError, match="API_KEY_INVALID") as caught:
+        GeminiTranscriber().transcribe(RECORDING)
+    assert KEY not in str(caught.value)
+    assert "API key not valid" not in str(caught.value)
+    assert len(server.seen) == 1
+
+
+def test_http_400_array_error_reports_status_without_free_text(server: FakeGemini) -> None:
+    server.reply = lambda: _reply(
+        [{"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "secret schema hint"}}], 400
+    )
+    with pytest.raises(LlmResponseError, match="INVALID_ARGUMENT") as caught:
+        GeminiTranscriber().transcribe(RECORDING)
+    assert "secret schema hint" not in str(caught.value)
 
 
 def test_redirect_is_not_followed(server: FakeGemini) -> None:

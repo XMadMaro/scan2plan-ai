@@ -157,6 +157,14 @@
 - Dowody `RED -> GREEN`: `7 failed in 2.13s` -> `7 passed in 2.27s` (po poprawce treści `c20`, aby nie kolidowała z `_HISTORICAL_RE`) -> pełna regresja **`742 passed, 5 warnings in 122.91s`** (w tym 8 testów benchmarku).
 - Zapisano też w Hindsight dokument referencyjny projektów open-source i norm (`PN-ISO 9836` `1,40 m` / `2,20 m`, `pl-itn`, `OpenFloorPlan`, `openPlan3D`, `GUGiK`, `IfcOpenShell`) oraz zindeksowano projekt w `codebase-memory-mcp` (`home-maro-HouseScan`: `2457` węzłów, `11415` krawędzi).
 
+## Sesja 2026-12-27 – pierwszy pełny benchmark live Gemini 3.5 Flash Lite i poprawki (`anyOf`, `API_KEY_INVALID`, prompt, `--delay`)
+- Wykryto i naprawiono (`RED -> GREEN`) 3 problemy z żywego API:
+  1. `src/scan2plan/gemini_adapter.py`: parsowanie błędów w postaci listy `[{"error": ...}]`, rozpoznawanie `HTTP 400 / API_KEY_INVALID` jako `GeminiKeyError`, bezpieczne raportowanie `reason`/`code`/`status` (`INVALID_ARGUMENT`, `service_unavailable`, `too_many_requests`).
+  2. `src/scan2plan/gemini_adapter.py`: zastąpienie płaskiego schematu (który powodował wstawianie `vertex_id`/`width_m` w `update_room`) czystym 11-gałęziowym `anyOf` (`additionalProperties: False`, tylko `required: ["operation"]`) + `"temperature": 0` (potwierdzone testem A/B na żywym `gemini-3.5-flash-lite`).
+  3. `scripts/benchmark_stage1.py`: przerwanie pętli przy `GeminiKeyError`/`GeminiLimitError`, zapis `raw_proposals` i `issues` w JSON oraz opcjonalne `--delay` między przypadkami.
+- Wynik bazowy na żywym `gemini-3.5-flash-lite` (2 przebiegi: 18 + 4 przypadki po `HTTP 503`/`429`): **`18/20 PASS` (`90%`)**, **`0` wycieków wymyślonych wymiarów w `ready_for_preview`** (6 prób zatrzymanych przez walidator); jedyne 2 FAIL: `c07` (`update_segment` zamiast `update_wall`) i `c13` (placeholdery `0.0` odrzucone jako `INVALID_OPERATION`).
+- Po baseline dodano 2 reguły w `SYSTEM_PROMPT` (`update_wall` przy `wall_ids` oraz zakaz placeholderów `0`) — testy AI i benchmarku: **`271 passed in 37.96s`**. Do powtórnego sprawdzenia live z `--delay 4.5`.
+
 ## Następny krok
-- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, poprawka `_proposal_schema` zacommitowana lokalnie jako `f5b62a0`; przed wypchnięciem sprawdź `git log origin/main..HEAD`).
-- Odbiór **005A i 005B**: rotacja klucza Gemini, ręczny benchmark 20 zdań (`gemini-3.5-flash-lite` vs `gemini-3.1-flash-lite` / lokalny Ollama), próba `transcribe` na prawdziwym nagraniu głosowym (`.m4a` / `.mp4` w `~/scan2plan_test/recordings/`). **005C** dopiero po osobnej zgodzie użytkownika.
+- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `origin/main` na `910e781`).
+- Odbiór **005A i 005B**: ponowny przebieg 20 zdań z `--delay 4.5` (porównanie po zmianie `SYSTEM_PROMPT` i opcjonalnie `gemini-3.1-flash-lite` / lokalny Ollama) oraz próba `transcribe` (`gemini-transcribe-1`) na prawdziwym nagraniu głosowym z telefonu (`~/scan2plan_test/recordings/`). **005C** dopiero po osobnej zgodzie użytkownika.
