@@ -151,6 +151,12 @@
 - Wdrożono płaski schemat wszystkich pól operacji (`_flatten_operation_properties()` w `src/scan2plan/gemini_adapter.py`, `additionalProperties: False`, bez `_PROGRAM_FIELDS` i `clear_*`, `new_status` bez `AI_FORBIDDEN_STATUSES`), w cyklu `RED -> GREEN` (`test_schema_declares_all_ai_fillable_operation_fields_flatly`).
 - `GET /v1beta/models` (2026-12-25) potwierdził dostępność `gemini-transcribe-1` i `gemini-3.5-flash-lite` (`HTTP 200`). `transcribe` nadal wymaga próby na prawdziwym nagraniu głosowym.
 
+## Sesja 2026-12-25..27 – benchmark etapu 1 (tekst 20 zdań + audio poza repo Git)
+- Dodano `scripts/benchmark_stage1.py` (`init`, `text`, `audio`, `compare`), syntetyczny zestaw 20 polskich zdań `scripts/benchmark_stage1_cases.json` dla `examples/apartment_multi_room.json` oraz testy offline `tests/test_benchmark_stage1.py` (8 testów, 0 zł, bez klucza API).
+- Egzekwowane zasady higieny: prywatne nagrania `.m4a`/`.mp4`, transkrypcje i raporty JSON/MD mogą być zapisywane wyłącznie poza repozytorium Git (np. `~/scan2plan_test/`); cache transkrypcji per SHA-256 chroni przed podwójną opłatą; `raw_model_invented_dimensions` oddzielone od `leaked_invented_dimensions`.
+- Dowody `RED -> GREEN`: `7 failed in 2.13s` -> `7 passed in 2.27s` (po poprawce treści `c20`, aby nie kolidowała z `_HISTORICAL_RE`) -> pełna regresja **`742 passed, 5 warnings in 122.91s`** (w tym 8 testów benchmarku).
+- Zapisano też w Hindsight dokument referencyjny projektów open-source i norm (`PN-ISO 9836` `1,40 m` / `2,20 m`, `pl-itn`, `OpenFloorPlan`, `openPlan3D`, `GUGiK`, `IfcOpenShell`) oraz zindeksowano projekt w `codebase-memory-mcp` (`home-maro-HouseScan`: `2457` węzłów, `11415` krawędzi).
+
 ## Następny krok
-- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `main` na `16f37fd` + niecommitowana poprawka `_proposal_schema`).
-- Odbiór **005A i 005B**: rotacja klucza Gemini, próba `transcribe` na prawdziwym nagraniu głosowym i decyzja o scaleniu/commicie poprawki. **005C** dopiero po osobnej zgodzie użytkownika.
+- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, poprawka `_proposal_schema` zacommitowana lokalnie jako `f5b62a0`; przed wypchnięciem sprawdź `git log origin/main..HEAD`).
+- Odbiór **005A i 005B**: rotacja klucza Gemini, ręczny benchmark 20 zdań (`gemini-3.5-flash-lite` vs `gemini-3.1-flash-lite` / lokalny Ollama), próba `transcribe` na prawdziwym nagraniu głosowym (`.m4a` / `.mp4` w `~/scan2plan_test/recordings/`). **005C** dopiero po osobnej zgodzie użytkownika.
