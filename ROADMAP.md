@@ -1,6 +1,6 @@
 # ROADMAP.md – Scan2Plan AI
 
-Aktualny etap: **v0.6 – Automatic Documentation** (`W TOKU` — **006A–006C `ZATWIERDZONY`**, **006D `W TOKU`**; v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
+Aktualny etap: **v0.6 – Automatic Documentation** (`ZATWIERDZONY` — ukończono **006A–006D**; v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
 
 ## v0.1 – Geometry Core `[UKOŃCZONY – REVIEW]`
 - Python 3.12, Pydantic v2, JSON, Shapely.
@@ -39,11 +39,11 @@ Aktualny etap: **v0.6 – Automatic Documentation** (`W TOKU` — **006A–006C 
 - Lokalny LLM (Ollama); lokalna transkrypcja (`faster-whisper`) do decyzji.
 - Structured JSON, powiązanie wypowiedzi z elementami, propozycje operacji i zatwierdzanie przez użytkownika.
 
-## v0.6 – Automatic Documentation `[W TOKU]`
+## v0.6 – Automatic Documentation `[ZATWIERDZONY]`
 - **006A `[ZATWIERDZONY]`**: kontrakty `DocumentationDossier` (osobny plik poza `Apartment` `1.0–1.2`, kluczowany po ścieżce/hashu pliku), sanitizator XML/Excel, eksport i weryfikacja `XLSX` (6 arkuszy, re-audyt `ZATWIERDZALNE`, `14 passed` / `782` regresja; `tasks/006-automatic-documentation.md`).
 - **006B `[ZATWIERDZONY]`**: eksport `DOCX` (karta lokalu, opis techniczny, protokół, rzut 2D Pillow) i foto `PDF` (EXIF transpose + pełny strip EXIF/GPS/XMP/IPTC/ICC/COM; re-audyt `ZATWIERDZALNE`, `7 passed`).
 - **006C `[ZATWIERDZONY]`**: transakcyjny `ZIP` (`manifest.json` SHA-256, `testzip()`), wydzielony `docs_api.py` (`APIRouter`), wspólny helper w `workspace.py` (`dossiers/`, `photos/`), CLI `export-docs` / `export-package`; re-audyt `ZATWIERDZALNE`, `803 passed`.
-- **006D `[W TOKU]`**: UI w `frontend/` (`ExportDialog` + dialog „Dokumentacja i zdjęcia”).
+- **006D `[ZATWIERDZONY]`**: UI w `frontend/` (`ExportDialog` rozszerzony o `DOCX`/`XLSX`/`Foto PDF`/`ZIP` + `DossierDialog` „Dokumentacja i zdjęcia lokalu”); `38 Vitest`, `tsc`, `vite build`, re-audyt `ZATWIERDZALNE`, przeglądarka live `9/9 PASS`.
 
 ## v0.7 – Differential Inventory
 - Porównanie stanów (`archival`, `observed`, `proposed`, `as_built`).

@@ -3,6 +3,7 @@ import type {
   HistoricalSubject,
   MeasurementSource,
   OpeningType,
+  PhotoElementKind,
   ProposalStatus,
   StructuralType,
   SwingDirection,
@@ -202,4 +203,12 @@ export const TRANSCRIPT_ORIGIN_LABELS: Record<TranscriptOrigin, string> = {
   audio: "Nagranie audio",
   video: "Audio z filmu",
   typed_text: "Notatka tekstowa",
+};
+
+export const PHOTO_ELEMENT_KIND_LABELS: Record<PhotoElementKind, string> = {
+  general: "Ogólne (cały lokal)",
+  room: "Pomieszczenie",
+  wall: "Ściana",
+  opening: "Otwór",
+  segment: "Odcinek",
 };

@@ -141,4 +141,129 @@ describe("scan2planApi client", () => {
       "POST /api/sessions/sess%2F1/ai/preview",
     ]);
   });
+
+  it("calls v0.6 dossier, photo, and export-docs routes with encoded IDs and CSRF headers", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).endsWith("/export-docs")) {
+        return new Response(new Blob(["PK"], { type: "application/zip" }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/zip",
+            "Content-Disposition": 'attachment; filename="demo_dokumentacja.zip"',
+          },
+        });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    await scan2planApi.getDossier("sess/1");
+    await scan2planApi.updateDossier("sess/1", { city: "Gdańsk" });
+    await scan2planApi.listPhotos("sess/1");
+    await scan2planApi.uploadPhoto("sess/1", {
+      filename: "salon.jpg",
+      data_base64: "AAAA",
+      linked_element_kind: "general",
+      linked_element_id: null,
+    });
+    await scan2planApi.updatePhoto("sess/1", "ph 1", {
+      caption: "Opis",
+      linked_element_kind: "room",
+      linked_element_id: "room_salon",
+    });
+    await scan2planApi.deletePhoto("sess/1", "ph 1");
+    const exported = await scan2planApi.exportDocsArtifact("sess/1", {
+      format: "zip",
+      scale: 50,
+      paper: "A4",
+    });
+
+    expect(exported.filename).toBe("demo_dokumentacja.zip");
+    expect(scan2planApi.photoImageUrl("sess/1", "ph 1", "abc")).toBe(
+      "/api/sessions/sess%2F1/photos/ph%201/image?k=abc",
+    );
+    expect(fetchMock.mock.calls.map(([u, i]) => `${i?.method ?? "GET"} ${String(u)}`)).toEqual([
+      "GET /api/sessions/sess%2F1/dossier",
+      "PUT /api/sessions/sess%2F1/dossier",
+      "GET /api/sessions/sess%2F1/photos",
+      "POST /api/sessions/sess%2F1/photos",
+      "PUT /api/sessions/sess%2F1/photos/ph%201",
+      "DELETE /api/sessions/sess%2F1/photos/ph%201",
+      "POST /api/sessions/sess%2F1/export-docs",
+    ]);
+    const putHeaders = fetchMock.mock.calls[1]![1]?.headers as Record<string, string>;
+    expect(putHeaders["X-Scan2Plan-Client"]).toBe(SCAN2PLAN_CLIENT_HEADER);
+    expect(putHeaders["Content-Type"]).toBe("application/json");
+    expect(JSON.parse(String(fetchMock.mock.calls[1]![1]?.body))).toEqual({
+      metadata: { city: "Gdańsk" },
+    });
+
+    const uploadHeaders = fetchMock.mock.calls[3]![1]?.headers as Record<string, string>;
+    expect(uploadHeaders["X-Scan2Plan-Client"]).toBe(SCAN2PLAN_CLIENT_HEADER);
+    expect(uploadHeaders["Content-Type"]).toBe("application/json");
+
+    const updatePhotoHeaders = fetchMock.mock.calls[4]![1]?.headers as Record<string, string>;
+    expect(updatePhotoHeaders["X-Scan2Plan-Client"]).toBe(SCAN2PLAN_CLIENT_HEADER);
+    expect(updatePhotoHeaders["Content-Type"]).toBe("application/json");
+
+    const delHeaders = fetchMock.mock.calls[5]![1]?.headers as Record<string, string>;
+    expect(delHeaders["X-Scan2Plan-Client"]).toBe(SCAN2PLAN_CLIENT_HEADER);
+
+    const exportHeaders = fetchMock.mock.calls[6]![1]?.headers as Record<string, string>;
+    expect(exportHeaders["X-Scan2Plan-Client"]).toBe(SCAN2PLAN_CLIENT_HEADER);
+    expect(exportHeaders["Content-Type"]).toBe("application/json");
+    expect(JSON.parse(String(fetchMock.mock.calls[6]![1]?.body))).toEqual({
+      format: "zip",
+      scale: 50,
+      paper: "A4",
+    });
+  });
+
+  it("handles export-docs filename edge cases (missing header, traversal, dot-dot) and 501 errors", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(new Blob(["%PDF-"]), { status: 200, headers: { "Content-Type": "application/pdf" } }),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Blob(["PK"]), {
+          status: 200,
+          headers: { "Content-Disposition": 'attachment; filename="../../safe.xlsx"' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Blob(["PK"]), {
+          status: 200,
+          headers: { "Content-Disposition": 'attachment; filename=".."' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "DOCS_DEPENDENCY_MISSING",
+              message: "Zainstaluj grupę .[docs].",
+            },
+          }),
+          { status: 501, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+    const r1 = await scan2planApi.exportDocsArtifact("s1", { format: "photos_pdf" });
+    expect(r1.filename).toBe("scan2plan_export_dokumentacja_foto.pdf");
+
+    const r2 = await scan2planApi.exportDocsArtifact("s1", { format: "xlsx" });
+    expect(r2.filename).toBe("safe.xlsx");
+
+    const r3 = await scan2planApi.exportDocsArtifact("s1", { format: "docx" });
+    expect(r3.filename).toBe("scan2plan_export.docx");
+
+    await expect(
+      scan2planApi.exportDocsArtifact("s1", { format: "docx" }),
+    ).rejects.toMatchObject({
+      status: 501,
+      code: "DOCS_DEPENDENCY_MISSING",
+    });
+  });
 });

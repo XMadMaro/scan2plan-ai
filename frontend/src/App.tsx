@@ -7,6 +7,7 @@ import {
   SaveAsDialog,
   UnsavedChangesDialog,
 } from "@/components/Dialogs";
+import { DossierDialog } from "@/components/DossierDialog";
 import { LeftSidebar } from "@/components/LeftSidebar";
 import { NewProjectWizard } from "@/components/NewProjectWizard";
 import { PropertiesPanel } from "@/components/PropertiesPanel";
@@ -19,6 +20,7 @@ import type {
   EditImpactPreview,
   EditOperation,
   EvaluatedProposalBatch,
+  ExportDocsRequest,
   LayerVisibility,
   ProjectSummary,
   ProposalAssessment,
@@ -79,6 +81,8 @@ export function App() {
   } | null>(null);
 
   const [exportOpen, setExportOpen] = React.useState(false);
+  const [exportError, setExportError] = React.useState<string | null>(null);
+  const [dossierOpen, setDossierOpen] = React.useState(false);
   const [saveAsOpen, setSaveAsOpen] = React.useState(false);
   const [conflictOpen, setConflictOpen] = React.useState(false);
   const [wizardOpen, setWizardOpen] = React.useState(false);
@@ -91,6 +95,7 @@ export function App() {
   const [dismissedProposalIds, setDismissedProposalIds] = React.useState<string[]>([]);
   const [previewSourceProposalId, setPreviewSourceProposalId] = React.useState<string | null>(null);
   const [aiBusy, setAiBusy] = React.useState(false);
+  const [dossierBusy, setDossierBusy] = React.useState(false);
 
   const clearAiState = React.useCallback(() => {
     setAiBatch(null);
@@ -102,6 +107,7 @@ export function App() {
   // Synchronous guards against double-clicks, stale cross-session responses, and leaked sessions
   const busyRef = React.useRef(false);
   const aiBusyRef = React.useRef(false);
+  const dossierBusyRef = React.useRef(false);
   const sessionIdRef = React.useRef<string | null>(null);
   const openSeqRef = React.useRef(0);
   const loadSeqRef = React.useRef(0);
@@ -115,8 +121,18 @@ export function App() {
     setBusy(next);
   }, []);
 
+  const handleDossierBusyChange = React.useCallback((next: boolean) => {
+    dossierBusyRef.current = next;
+    setDossierBusy(next);
+  }, []);
+
   const anyDialogOpen =
-    exportOpen || saveAsOpen || conflictOpen || wizardOpen || pendingSwitchPath !== null;
+    exportOpen ||
+    dossierOpen ||
+    saveAsOpen ||
+    conflictOpen ||
+    wizardOpen ||
+    pendingSwitchPath !== null;
 
   const showError = React.useCallback((err: unknown) => {
     if (err instanceof ApiError) {
@@ -157,7 +173,7 @@ export function App() {
 
   const openProjectNow = React.useCallback(
     async (relativePath: string, opts?: { closePreviousFirst?: boolean }): Promise<boolean> => {
-      if (busyRef.current) return false;
+      if (busyRef.current || dossierBusyRef.current) return false;
       const seq = ++openSeqRef.current;
       const prevSessionId = sessionIdRef.current;
       setBusySync(true);
@@ -183,6 +199,7 @@ export function App() {
         }
         sessionIdRef.current = opened.session_id;
         setSession(opened);
+        setDossierOpen(false);
         setSelected(null);
         setPreview(null);
         setPendingOp(null);
@@ -234,7 +251,7 @@ export function App() {
   }, [session?.summary.is_dirty]);
 
   const handleRequestSelectProject = (relativePath: string) => {
-    if (busyRef.current || aiBusyRef.current) return;
+    if (busyRef.current || aiBusyRef.current || dossierBusyRef.current) return;
     if (session && session.relative_path === relativePath) return;
     if (session?.summary.is_dirty) {
       setPendingSwitchPath(relativePath);
@@ -245,7 +262,7 @@ export function App() {
 
   const handlePreview = React.useCallback(
     async (op: EditOperation) => {
-      if (!session || busyRef.current || aiBusyRef.current) return;
+      if (!session || busyRef.current || aiBusyRef.current || dossierBusyRef.current) return;
       const reqSessionId = session.session_id;
       setBusySync(true);
       setNotice(null);
@@ -268,7 +285,7 @@ export function App() {
 
   const handlePreviewAiProposal = React.useCallback(
     async (assessment: ProposalAssessment) => {
-      if (!session || busyRef.current || aiBusyRef.current) return;
+      if (!session || busyRef.current || aiBusyRef.current || dossierBusyRef.current) return;
       const op = assessment.proposal.proposed_operation;
       if (!op || assessment.proposal.status !== "ready_for_preview") return;
       const reqSessionId = session.session_id;
@@ -318,7 +335,16 @@ export function App() {
   );
 
   const handleApplyPreview = React.useCallback(async () => {
-    if (!session || !preview || !preview.can_apply || busyRef.current || aiBusyRef.current) return;
+    if (
+      !session ||
+      !preview ||
+      !preview.can_apply ||
+      busyRef.current ||
+      aiBusyRef.current ||
+      dossierBusyRef.current
+    ) {
+      return;
+    }
     const reqSessionId = session.session_id;
     setBusySync(true);
     setNotice(null);
@@ -366,7 +392,15 @@ export function App() {
   }, [session, preview, pendingOp, setBusySync, showError]);
 
   const handleUndo = React.useCallback(async () => {
-    if (!session || !session.summary.can_undo || busyRef.current || aiBusyRef.current) return;
+    if (
+      !session ||
+      !session.summary.can_undo ||
+      busyRef.current ||
+      aiBusyRef.current ||
+      dossierBusyRef.current
+    ) {
+      return;
+    }
     const reqSessionId = session.session_id;
     setBusySync(true);
     setNotice(null);
@@ -401,7 +435,15 @@ export function App() {
   }, [session, setBusySync, showError]);
 
   const handleRedo = React.useCallback(async () => {
-    if (!session || !session.summary.can_redo || busyRef.current || aiBusyRef.current) return;
+    if (
+      !session ||
+      !session.summary.can_redo ||
+      busyRef.current ||
+      aiBusyRef.current ||
+      dossierBusyRef.current
+    ) {
+      return;
+    }
     const reqSessionId = session.session_id;
     setBusySync(true);
     setNotice(null);
@@ -437,7 +479,7 @@ export function App() {
 
   const handleSave = React.useCallback(
     async (forceOverwrite = false): Promise<boolean> => {
-      if (!session || busyRef.current || aiBusyRef.current) return false;
+      if (!session || busyRef.current || aiBusyRef.current || dossierBusyRef.current) return false;
       const reqSessionId = session.session_id;
       setBusySync(true);
       setNotice(null);
@@ -475,7 +517,7 @@ export function App() {
   );
 
   const handleSaveAs = async (relativePath: string, overwrite: boolean) => {
-    if (!session || busyRef.current) return;
+    if (!session || busyRef.current || aiBusyRef.current || dossierBusyRef.current) return;
     const reqSessionId = session.session_id;
     setBusySync(true);
     setNotice(null);
@@ -510,18 +552,58 @@ export function App() {
     paper: "A4" | "A3";
     include_underlay: boolean;
   }) => {
-    if (!session || busyRef.current) return;
+    if (!session || busyRef.current || dossierBusyRef.current) return;
     const reqSessionId = session.session_id;
     setBusySync(true);
     setNotice(null);
+    setExportError(null);
     try {
       const artifact = await scan2planApi.exportArtifact(reqSessionId, params);
       if (sessionIdRef.current !== reqSessionId) return;
       triggerBlobDownload(artifact.blob, artifact.filename);
       setExportOpen(false);
+      setExportError(null);
       setNotice({ kind: "success", message: `Wygenerowano i pobrano plik „${artifact.filename}”.` });
     } catch (err) {
-      if (sessionIdRef.current === reqSessionId) showError(err);
+      if (sessionIdRef.current === reqSessionId) {
+        const msg =
+          err instanceof ApiError
+            ? `${err.message} [${err.code}]`
+            : err instanceof Error
+              ? err.message
+              : "Nie udało się wyeksportować pliku.";
+        setExportError(msg);
+        showError(err);
+      }
+    } finally {
+      setBusySync(false);
+    }
+  };
+
+  const handleExportDocs = async (params: ExportDocsRequest) => {
+    if (!session || busyRef.current || dossierBusyRef.current) return;
+    const reqSessionId = session.session_id;
+    setBusySync(true);
+    setNotice(null);
+    setExportError(null);
+    try {
+      const artifact = await scan2planApi.exportDocsArtifact(reqSessionId, params);
+      if (sessionIdRef.current !== reqSessionId) return;
+      triggerBlobDownload(artifact.blob, artifact.filename);
+      setExportOpen(false);
+      setExportError(null);
+      setNotice({ kind: "success", message: `Wygenerowano i pobrano dokument „${artifact.filename}”.` });
+    } catch (err) {
+      if (sessionIdRef.current === reqSessionId) {
+        const msg =
+          err instanceof ApiError
+            ? `${err.message} [${err.code}]`
+            : err instanceof Error
+              ? err.message
+              : "Nie udało się wyeksportować dokumentu.";
+        setExportError(msg);
+        showError(err);
+      }
     } finally {
       setBusySync(false);
     }
@@ -557,7 +639,13 @@ export function App() {
 
       if (hasMod && key === "s") {
         e.preventDefault();
-        if (session && !busyRef.current && !aiBusyRef.current && !isEditableElement(e.target)) {
+        if (
+          session &&
+          !busyRef.current &&
+          !aiBusyRef.current &&
+          !dossierBusyRef.current &&
+          !isEditableElement(e.target)
+        ) {
           void handleSave(false);
         }
         return;
@@ -567,12 +655,26 @@ export function App() {
 
       if (hasMod && key === "z" && !e.shiftKey) {
         e.preventDefault();
-        if (session?.summary.can_undo && !busyRef.current && !aiBusyRef.current) void handleUndo();
+        if (
+          session?.summary.can_undo &&
+          !busyRef.current &&
+          !aiBusyRef.current &&
+          !dossierBusyRef.current
+        ) {
+          void handleUndo();
+        }
         return;
       }
       if (hasMod && ((key === "z" && e.shiftKey) || key === "y")) {
         e.preventDefault();
-        if (session?.summary.can_redo && !busyRef.current && !aiBusyRef.current) void handleRedo();
+        if (
+          session?.summary.can_redo &&
+          !busyRef.current &&
+          !aiBusyRef.current &&
+          !dossierBusyRef.current
+        ) {
+          void handleRedo();
+        }
         return;
       }
       if (key === "f" && !hasMod && !e.altKey) {
@@ -600,7 +702,7 @@ export function App() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100 text-slate-900">
       <TopBar
         session={session}
-        busy={busy || aiBusy}
+        busy={busy || aiBusy || dossierBusy}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
         bottomOpen={bottomOpen}
@@ -611,7 +713,11 @@ export function App() {
         onRedo={() => void handleRedo()}
         onSave={() => void handleSave(false)}
         onOpenSaveAs={() => setSaveAsOpen(true)}
-        onOpenExport={() => setExportOpen(true)}
+        onOpenDossier={() => setDossierOpen(true)}
+        onOpenExport={() => {
+          setExportError(null);
+          setExportOpen(true);
+        }}
         onOpenNewProject={() => setWizardOpen(true)}
       />
 
@@ -649,7 +755,7 @@ export function App() {
             projects={projects}
             activeProjectPath={session?.relative_path ?? null}
             loadingProjects={loadingProjects}
-            busy={busy || aiBusy}
+            busy={busy || aiBusy || dossierBusy}
             onRefreshProjects={() => void loadProjects()}
             onSelectProject={handleRequestSelectProject}
             scene={session?.scene ?? null}
@@ -720,7 +826,7 @@ export function App() {
             preview={preview}
             history={session?.history ?? []}
             redoHistory={session?.redo_history ?? []}
-            busy={busy}
+            busy={busy || dossierBusy}
             aiBatch={aiBatch}
             dismissedProposalIds={dismissedProposalIds}
             onAiBatchChange={(nextBatch, meta) => {
@@ -770,7 +876,7 @@ export function App() {
           <PropertiesPanel
             scene={session.scene}
             selected={selected}
-            busy={busy || aiBusy}
+            busy={busy || aiBusy || dossierBusy}
             onPreview={(op) => void handlePreview(op)}
             onSelectEntity={(ent) => setSelected(ent)}
             onStartAnchorPick={(seg) => setPickingAnchorSegment(seg)}
@@ -783,7 +889,10 @@ export function App() {
 
       <ExportDialog
         open={exportOpen}
-        onOpenChange={setExportOpen}
+        onOpenChange={(nextOpen) => {
+          setExportOpen(nextOpen);
+          if (!nextOpen) setExportError(null);
+        }}
         canExport={session?.validation.is_valid ?? false}
         hasUnderlay={
           session?.scene.underlay !== null &&
@@ -793,9 +902,25 @@ export function App() {
             session.scene.underlay.render_image_path === null
           )
         }
-        busy={busy}
+        busy={busy || dossierBusy}
+        error={exportError}
+        onClearError={() => setExportError(null)}
         onExport={(params) => void handleExport(params)}
+        onExportDocs={(params) => void handleExportDocs(params)}
       />
+
+      {session && (
+        <DossierDialog
+          open={dossierOpen}
+          onOpenChange={setDossierOpen}
+          sessionId={session.session_id}
+          scene={session.scene}
+          appBusy={busy || aiBusy}
+          onBusyChange={handleDossierBusyChange}
+          onJumpToElementId={handleJumpToElementId}
+          onNotice={(kind, message) => setNotice({ kind, message })}
+        />
+      )}
 
       <SaveAsDialog
         open={saveAsOpen}
@@ -805,7 +930,7 @@ export function App() {
             ? session.relative_path.replace(/\.json$/i, "_kopia.json")
             : "nowy_projekt.json"
         }
-        busy={busy}
+        busy={busy || aiBusy || dossierBusy}
         onSaveAs={(p, ow) => void handleSaveAs(p, ow)}
       />
 
@@ -815,7 +940,7 @@ export function App() {
           if (!open) setPendingSwitchPath(null);
         }}
         targetPath={pendingSwitchPath}
-        busy={busy}
+        busy={busy || aiBusy || dossierBusy}
         onDiscard={() => {
           const target = pendingSwitchPath;
           setPendingSwitchPath(null);
@@ -836,7 +961,7 @@ export function App() {
       <ExternalConflictDialog
         open={conflictOpen}
         onOpenChange={setConflictOpen}
-        busy={busy}
+        busy={busy || aiBusy || dossierBusy}
         onSaveAsNew={() => {
           setConflictOpen(false);
           setSaveAsOpen(true);
@@ -849,6 +974,7 @@ export function App() {
         onOpenChange={setWizardOpen}
         hasUnsavedSession={Boolean(session?.summary.is_dirty)}
         onProjectCreated={(createdSession, relativePath) => {
+          if (busyRef.current || dossierBusyRef.current) return;
           const prevSessionId = sessionIdRef.current;
           if (createdSession) {
             if (prevSessionId && prevSessionId !== createdSession.session_id) {
@@ -856,6 +982,7 @@ export function App() {
             }
             sessionIdRef.current = createdSession.session_id;
             setSession(createdSession);
+            setDossierOpen(false);
             setSelected(null);
             setPreview(null);
             setPendingOp(null);

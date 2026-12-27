@@ -4,6 +4,15 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import type { DocsExportFormat, ExportDocsRequest } from "@/types/api";
+
+export type AnyExportFormat = "dxf" | "pdf" | "svg" | "json" | DocsExportFormat;
+
+const DOCS_FORMATS = new Set<AnyExportFormat>(["docx", "xlsx", "photos_pdf", "zip"]);
+
+function isDocsFormat(fmt: AnyExportFormat): fmt is DocsExportFormat {
+  return DOCS_FORMATS.has(fmt);
+}
 
 interface ExportDialogProps {
   open: boolean;
@@ -11,12 +20,15 @@ interface ExportDialogProps {
   canExport: boolean;
   hasUnderlay: boolean;
   busy: boolean;
+  error?: string | null;
+  onClearError?: () => void;
   onExport: (params: {
     format: "dxf" | "pdf" | "svg" | "json";
     scale: 20 | 50 | 100 | null;
     paper: "A4" | "A3";
     include_underlay: boolean;
   }) => void;
+  onExportDocs?: (params: ExportDocsRequest) => void;
 }
 
 export function ExportDialog({
@@ -25,18 +37,41 @@ export function ExportDialog({
   canExport,
   hasUnderlay,
   busy,
+  error = null,
+  onClearError,
   onExport,
+  onExportDocs,
 }: ExportDialogProps) {
-  const [format, setFormat] = React.useState<"dxf" | "pdf" | "svg" | "json">("pdf");
+  const [format, setFormat] = React.useState<AnyExportFormat>("pdf");
   const [scaleStr, setScaleStr] = React.useState<string>("50");
   const [paper, setPaper] = React.useState<"A4" | "A3">("A4");
   const [includeUnderlay, setIncludeUnderlay] = React.useState(false);
+  const [includeFloorPlan, setIncludeFloorPlan] = React.useState(true);
+  const [includeDocx, setIncludeDocx] = React.useState(true);
+  const [includeXlsx, setIncludeXlsx] = React.useState(true);
+  const [includePhotoPdf, setIncludePhotoPdf] = React.useState(true);
+
+  const docsSelected = isDocsFormat(format);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (busy || !canExport) return;
-    const scale =
-      scaleStr === "preview" ? null : (Number(scaleStr) as 20 | 50 | 100);
+    onClearError?.();
+    const scale = scaleStr === "preview" ? null : (Number(scaleStr) as 20 | 50 | 100);
+    if (isDocsFormat(format)) {
+      onExportDocs?.({
+        format,
+        scale: format === "zip" ? scale : null,
+        paper: format === "zip" ? paper : "A4",
+        include_floor_plan:
+          format === "docx" || (format === "zip" && includeDocx) ? includeFloorPlan : false,
+        include_docx: format === "zip" ? includeDocx : true,
+        include_xlsx: format === "zip" ? includeXlsx : true,
+        include_photo_pdf: format === "zip" ? includePhotoPdf : true,
+        include_underlay_in_svg: format === "zip" && hasUnderlay ? includeUnderlay : false,
+      });
+      return;
+    }
     onExport({
       format,
       scale: format === "pdf" ? scale : null,
@@ -59,21 +94,53 @@ export function ExportDialog({
             Eksport jest zablokowany przez błędy walidacji modelu. Popraw błędy w panelu dolnym przed wygenerowaniem plików.
           </div>
         )}
+        {error && (
+          <div
+            role="alert"
+            className="rounded border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900"
+          >
+            {error}
+          </div>
+        )}
         <div className="space-y-1">
-          <label className="text-[11px] font-medium text-slate-700">Format pliku</label>
-          <Select value={format} onChange={(e) => setFormat(e.target.value as "dxf" | "pdf" | "svg" | "json")}>
-            <option value="pdf">PDF wektorowy (poglądowy lub w skali)</option>
-            <option value="dxf">DXF R2010 (milimetry, audyt ezdxf)</option>
-            <option value="svg">SVG wektorowy (data-*-id)</option>
-            <option value="json">JSON (model Apartment)</option>
+          <label htmlFor="export-format-select" className="text-[11px] font-medium text-slate-700">
+            Format pliku
+          </label>
+          <Select
+            id="export-format-select"
+            data-testid="export-format-select"
+            value={format}
+            onChange={(e) => {
+              onClearError?.();
+              setFormat(e.target.value as AnyExportFormat);
+            }}
+          >
+            <optgroup label="Rzut i model geometryczny">
+              <option value="pdf">PDF wektorowy (poglądowy lub w skali)</option>
+              <option value="dxf">DXF R2010 (milimetry, audyt ezdxf)</option>
+              <option value="svg">SVG wektorowy (data-*-id)</option>
+              <option value="json">JSON (model Apartment)</option>
+            </optgroup>
+            <optgroup label="Dokumentacja i paczka (v0.6)">
+              <option value="docx">DOCX – Karta lokalu i opis techniczny</option>
+              <option value="xlsx">XLSX – Zestawienia i formuły (6 arkuszy)</option>
+              <option value="photos_pdf">Foto PDF – Dokumentacja fotograficzna (bez EXIF/GPS)</option>
+              <option value="zip">ZIP – Pełna paczka z manifestem SHA-256</option>
+            </optgroup>
           </Select>
         </div>
 
-        {format === "pdf" && (
+        {(format === "pdf" || format === "zip") && (
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-slate-700">Skala wydruku</label>
-              <Select value={scaleStr} onChange={(e) => setScaleStr(e.target.value)}>
+              <label htmlFor="export-scale-select" className="text-[11px] font-medium text-slate-700">
+                Skala wydruku PDF
+              </label>
+              <Select
+                id="export-scale-select"
+                value={scaleStr}
+                onChange={(e) => setScaleStr(e.target.value)}
+              >
                 <option value="preview">Rzut poglądowy</option>
                 <option value="20">1:20</option>
                 <option value="50">1:50</option>
@@ -81,8 +148,14 @@ export function ExportDialog({
               </Select>
             </div>
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-slate-700">Format arkusza</label>
-              <Select value={paper} onChange={(e) => setPaper(e.target.value as "A4" | "A3")}>
+              <label htmlFor="export-paper-select" className="text-[11px] font-medium text-slate-700">
+                Format arkusza PDF
+              </label>
+              <Select
+                id="export-paper-select"
+                value={paper}
+                onChange={(e) => setPaper(e.target.value as "A4" | "A3")}
+              >
                 <option value="A4">A4</option>
                 <option value="A3">A3</option>
               </Select>
@@ -90,11 +163,52 @@ export function ExportDialog({
           </div>
         )}
 
-        {format === "svg" && hasUnderlay && (
+        {(format === "docx" || (format === "zip" && includeDocx)) && (
           <label className="flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700 cursor-pointer">
-            <span>Osadź skalibrowany podkład archiwalny</span>
+            <span>Dołącz poglądowy rzut 2D (PNG) w karcie DOCX</span>
+            <Switch checked={includeFloorPlan} onCheckedChange={setIncludeFloorPlan} />
+          </label>
+        )}
+
+        {format === "zip" && (
+          <div className="space-y-1.5 rounded border border-slate-200 bg-slate-50 p-2.5">
+            <p className="text-[11px] font-medium text-slate-700">Zawartość dokumentów w paczce ZIP</p>
+            <p className="text-[10px] text-slate-500">
+              Paczka zawsze zawiera <code>01_rzut/</code> (DXF, PDF, SVG, JSON), raport walidacji, <code>README_PACZKI.txt</code>, oczyszczone zdjęcia oraz <code>manifest.json</code> SHA-256.
+            </p>
+            <label className="flex items-center justify-between text-xs text-slate-700 cursor-pointer pt-1">
+              <span>Karta lokalu DOCX (<code>02_dokumentacja/</code>)</span>
+              <Switch checked={includeDocx} onCheckedChange={setIncludeDocx} />
+            </label>
+            <label className="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+              <span>Zestawienie XLSX (<code>02_dokumentacja/</code>)</span>
+              <Switch checked={includeXlsx} onCheckedChange={setIncludeXlsx} />
+            </label>
+            <label className="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+              <span>Dokumentacja foto PDF (<code>02_dokumentacja/</code>)</span>
+              <Switch checked={includePhotoPdf} onCheckedChange={setIncludePhotoPdf} />
+            </label>
+          </div>
+        )}
+
+        {(format === "svg" || format === "zip") && hasUnderlay && (
+          <label className="flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700 cursor-pointer">
+            <span>Osadź skalibrowany podkład archiwalny w SVG</span>
             <Switch checked={includeUnderlay} onCheckedChange={setIncludeUnderlay} />
           </label>
+        )}
+
+        {docsSelected && (
+          <div className="space-y-1 rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] text-amber-900">
+            <p>
+              Brakujące wymiary pozostają jako <strong>„brak danych”</strong> (nigdy nie są zastępowane zerem). Powierzchnie podłóg mają charakter geometryczny (bez norm PN-ISO 9836 / PN-70/B-02365).
+            </p>
+            {(format === "docx" || format === "xlsx" || (format === "zip" && (includeDocx || includeXlsx))) && (
+              <p>
+                Eksport DOCX/XLSX wymaga opcjonalnej grupy pakietów Python <code>.[docs]</code>.
+              </p>
+            )}
+          </div>
         )}
 
         <p className="text-[10px] text-slate-500">
@@ -105,7 +219,12 @@ export function ExportDialog({
           <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
             Anuluj
           </Button>
-          <Button variant="default" type="submit" disabled={!canExport || busy}>
+          <Button
+            variant="default"
+            type="submit"
+            data-testid="export-submit-btn"
+            disabled={!canExport || busy || (docsSelected && !onExportDocs)}
+          >
             Pobierz plik
           </Button>
         </div>

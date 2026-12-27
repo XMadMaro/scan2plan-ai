@@ -1,8 +1,8 @@
-# Scan2Plan AI – v0.5 Audio and AI (baza: v0.4.0 Interactive Editor)
+# Scan2Plan AI – v0.6 Automatic Documentation (baza: v0.4.0 Interactive Editor + v0.5 Audio and AI)
 
-Lokalny (local-first), deterministyczny silnik geometryczny, silnik edycji, lokalny serwer FastAPI oraz interaktywny edytor SVG (React + TypeScript) platformy inwentaryzacji mieszkań **Scan2Plan AI**.
+Lokalny (local-first), deterministyczny silnik geometryczny, silnik edycji, generator dokumentacji roboczej (`DOCX`, `XLSX`, foto `PDF`, `ZIP`), lokalny serwer FastAPI oraz interaktywny edytor SVG (React + TypeScript) platformy inwentaryzacji mieszkań **Scan2Plan AI**.
 
-Przepływ (v0.1–v0.5: **004A–004D** + **005A–005D**):
+Przepływ (v0.1–v0.6: **004A–004D** + **005A–005D** + **006A–006D**):
 
 ```text
 archiwalny rzut (PDF / JPG / PNG / DXF) -> import-underlay -> calibrate (2 pkt + cross-check) -> vectorize
@@ -11,7 +11,9 @@ apartment.json (schema 1.0, 1.1 lub 1.2) <-> WorkspaceStore (--workspace) <-> Fa
         ↓
 deterministyczna geometria (room_boundary, wall_face, wall_axis, wall_geometry) + walidacja
         ↓
-inventory.dxf + inventory.pdf (poglądowy lub 1:20 / 1:50 / 1:100) + inventory.svg (+ opcj. overlay.svg) + validation.json
+inventory.dxf + inventory.pdf (poglądowy lub 1:20 / 1:50 / 1:100) + inventory.svg + validation.json
+        ↓ (+ osobne dossier: karta lokalu i zdjęcia bez EXIF/GPS/XMP/IPTC/ICC)
+karta_lokalu.docx + zestawienie.xlsx (6 arkuszy) + dokumentacja_foto.pdf + paczka.zip (manifest SHA-256)
 ```
 
 ## Wymagania
@@ -25,10 +27,12 @@ inventory.dxf + inventory.pdf (poglądowy lub 1:20 / 1:50 / 1:100) + inventory.s
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install -e ".[web,dev]"
+pip install -e ".[web,docs,dev]"
 ```
 
-Uruchomienie pełnego zestawu testów backendu (**771 testów**: regresja v0.1–v0.4 + propozycje AI 005A + nagrania i Gemini 005B + API 005C + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`):
+*(Grupa `[docs]` — `python-docx`, `openpyxl` — jest opcjonalna; rdzeń, edytor SVG, foto PDF i testy spoza `[docs]` działają bez niej.)*
+
+Uruchomienie pełnego zestawu testów backendu (**803 testy**: regresja v0.1–v0.4 + propozycje AI 005A + nagrania i Gemini 005B + API 005C + dokumentacja v0.6 006A–006C + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`):
 
 ```bash
 pytest -v
@@ -123,8 +127,22 @@ python -m scan2plan triangulate examples\measurements_kamienica.json --output ou
 
 *(Eksport CLI jest transakcyjny – zapis odbywa się przez katalog roboczy, więc błąd generacji nie nadpisuje wcześniej poprawnych plików w `output/`.)*
 
-## Ograniczenia (stan po v0.5)
-- Etapy **v0.4 (`0.4.0`, `004A–004D`)** i **v0.5 (`005A–005D`)** są ukończone i zatwierdzone. Kreator nie dodaje ścian fizycznych ani otworów (robi się to w edytorze po utworzeniu projektu).
+## Dokumentacja automatyczna, zdjęcia i paczka ZIP (etap v0.6 `ZATWIERDZONY`)
+
+Metadane karty lokalu oraz załączniki fotograficzne zapisywane są w osobnym pliku `dossiers/<slug>_<hash8>.json` poza modelem geometrycznym `Apartment` (`1.0–1.2`), co eliminuje kolizje między kopiami `Save As`. Przycisk **„Dokumentacja”** w górnym pasku edytora pozwala edytować kartę lokalu, zarządzać zdjęciami (JPG/PNG/WEBP, maks. `15 MB` i `50` zdjęć; automatyczny `exif_transpose` i pełny strip `EXIF/GPS/XMP/IPTC/ICC/COM`) i przeglądać braki/osierocone powiązania. Okno **„Eksportuj”** generuje `PDF`, `DXF`, `SVG`, `JSON`, `DOCX`, `XLSX`, `Foto PDF` i transakcyjną paczkę `ZIP` z `manifest.json` (SHA-256) oraz weryfikacją integralności (`testzip()`, Zip Slip, symlinki, zip bomb, wycieki ścieżek hosta).
+
+```bash
+# Karta lokalu DOCX, zestawienie XLSX (6 arkuszy z formułami kompletności) i dokumentacja foto PDF
+python -m scan2plan export-docs examples/apartment_multi_room.json --output output/docs
+
+# Kompletna transakcyjna paczka ZIP z manifestem SHA-256
+python -m scan2plan export-package examples/apartment_multi_room.json --output output/paczka.zip --scale 1:50 --paper A4
+```
+
+Wszystkie dokumenty noszą klauzulę `DOKUMENTACJA ROBOCZA – DO WERYFIKACJI`, brakujące wymiary oznaczają jako `brak danych` (nigdy `0`), opisują powierzchnię podłogi jako geometryczną (bez norm `PN-ISO 9836` / `PN-70/B-02365`) i nie generują fałszywych podpisów, pieczątek ani numerów uprawnień.
+
+## Ograniczenia (stan po v0.6)
+- Etapy **v0.4 (`0.4.0`, `004A–004D`)**, **v0.5 (`005A–005D`)** i **v0.6 (`006A–006D`)** są ukończone i zatwierdzone. Kreator nie dodaje ścian fizycznych ani otworów (robi się to w edytorze po utworzeniu projektu). Format `HEIC`/`HEIF` nie jest obsługiwany w `v0.6` (konwertuj do JPG/PNG/WEBP).
 - Elementy odrysowane z podkładu mają zawsze stan `archival` i status `unverified`; kreator nie nadaje statusu `approved`.
 - Serwer jest przeznaczony wyłącznie do pracy lokalnej (`127.0.0.1` / `localhost` / `::1`) — bez warstwy autoryzacji nie należy wystawiać go bezpośrednio na publiczny internet.
 - Rasteryzacja wektorowych plików PDF wymaga narzędzia systemowego `pdftoppm` (`poppler-utils`); na Windows bez `pdftoppm` obsługiwany jest fallback dla PDF z osadzonym rastrem lub import PNG/JPG.

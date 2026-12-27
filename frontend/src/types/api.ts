@@ -1091,3 +1091,111 @@ export interface AiPreviewProposalRequest {
   text?: string;
   include_proposed_scene?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// v0.6 – Automatic Documentation Dossier, Photos & Docs Export (TASK 006D)
+// ---------------------------------------------------------------------------
+
+export type PhotoElementKind = "room" | "wall" | "opening" | "segment" | "general";
+
+export type DocsExportFormat = "docx" | "xlsx" | "photos_pdf" | "zip";
+
+export interface DossierMetadata {
+  address?: string | null;
+  city?: string | null;
+  postal_code?: string | null;
+  building_year?: string | null;
+  floor_label?: string | null;
+  apartment_number?: string | null;
+  client_name?: string | null;
+  prepared_by?: string | null;
+  inspection_date?: string | null;
+  building_notes?: string | null;
+  general_notes?: string | null;
+}
+
+export interface PhotoAttachment {
+  photo_id: string;
+  relative_path: string;
+  filename: string;
+  sha256: string;
+  caption: string | null;
+  taken_at: string | null;
+  linked_element_kind: PhotoElementKind;
+  linked_element_id: string | null;
+  width_px: number | null;
+  height_px: number | null;
+  content_type: "image/jpeg" | "image/png" | "image/webp";
+}
+
+export interface DocumentationDossier {
+  schema_version: "1.0";
+  project_id: string;
+  linked_relative_path: string;
+  metadata: DossierMetadata;
+  photos: PhotoAttachment[];
+  updated_at_utc: string | null;
+}
+
+export interface MissingDataItem {
+  category: string;
+  element_id: string;
+  field: string;
+  message_pl: string;
+}
+
+export interface OrphanedPhotoLink {
+  photo_id: string;
+  linked_element_kind: PhotoElementKind;
+  linked_element_id: string;
+  message_pl: string;
+}
+
+export interface DossierResponse {
+  dossier: DocumentationDossier;
+  persisted: boolean;
+  missing_items: MissingDataItem[];
+  orphaned_photos: OrphanedPhotoLink[];
+}
+
+export interface UpdateDossierRequest {
+  metadata: DossierMetadata;
+}
+
+export interface PhotoListResponse {
+  photos: PhotoAttachment[];
+  orphaned_photos: OrphanedPhotoLink[];
+}
+
+export interface UploadPhotoRequest {
+  filename: string;
+  data_base64: string;
+  caption?: string | null;
+  taken_at?: string | null;
+  linked_element_kind?: PhotoElementKind;
+  linked_element_id?: string | null;
+}
+
+export interface UploadPhotoResponse {
+  photo: PhotoAttachment;
+  had_exif_stripped: boolean;
+  orphaned_photos: OrphanedPhotoLink[];
+}
+
+export interface UpdatePhotoRequest {
+  caption?: string | null;
+  taken_at?: string | null;
+  linked_element_kind: PhotoElementKind;
+  linked_element_id: string | null;
+}
+
+export interface ExportDocsRequest {
+  format: DocsExportFormat;
+  scale?: 20 | 50 | 100 | null;
+  paper?: "A4" | "A3";
+  include_floor_plan?: boolean;
+  include_docx?: boolean;
+  include_xlsx?: boolean;
+  include_photo_pdf?: boolean;
+  include_underlay_in_svg?: boolean;
+}

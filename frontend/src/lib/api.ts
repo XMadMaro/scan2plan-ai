@@ -7,11 +7,14 @@ import type {
   CalibrateUnderlayRequest,
   CalibrateUnderlayResponse,
   CreateProjectResponse,
+  DossierMetadata,
+  DossierResponse,
   DraftApartmentPreviewResponse,
   DraftIrregularRoomRequest,
   DraftRectRoomRequest,
   EditImpactPreview,
   EditOperation,
+  ExportDocsRequest,
   FieldNoteTranscript,
   HealthResponse,
   HistoryTransitionResponse,
@@ -19,6 +22,7 @@ import type {
   ImportRecordingResponse,
   ImportUnderlayRequest,
   ImportUnderlayResponse,
+  PhotoListResponse,
   ProjectListResponse,
   ProposalAssessment,
   RecordingListResponse,
@@ -30,6 +34,9 @@ import type {
   TranscribeResponse,
   TranscriptListResponse,
   UnderlayListResponse,
+  UpdatePhotoRequest,
+  UploadPhotoRequest,
+  UploadPhotoResponse,
   ValidationReport,
   VectorizationInput,
 } from "@/types/api";
@@ -111,6 +118,44 @@ async function requestJson<T>(
     return undefined as T;
   }
   return (await res.json()) as T;
+}
+
+async function downloadPostBlob(
+  url: string,
+  body: unknown,
+  fallbackFilename: string,
+): Promise<{ blob: Blob; filename: string; contentType: string }> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Scan2Plan-Client": SCAN2PLAN_CLIENT_HEADER,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      "NETWORK_ERROR",
+      "Brak połączenia z lokalnym serwerem Scan2Plan AI podczas eksportu dokumentu.",
+    );
+  }
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const disposition = res.headers.get("content-disposition") ?? "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const rawName = match?.[1] ?? fallbackFilename;
+  const candidate = (rawName.split(/[\\/]/).pop() ?? "").trim();
+  const filename =
+    !candidate || candidate === "." || candidate === ".." ? fallbackFilename : candidate;
+  return {
+    blob: await res.blob(),
+    filename,
+    contentType: res.headers.get("content-type") ?? "application/octet-stream",
+  };
 }
 
 export const scan2planApi = {
@@ -281,7 +326,51 @@ export const scan2planApi = {
       body: payload,
     }),
 
-  async exportArtifact(
+  getDossier: (sessionId: string, signal?: AbortSignal) =>
+    requestJson<DossierResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/dossier`, {
+      signal,
+    }),
+
+  updateDossier: (sessionId: string, metadata: DossierMetadata) =>
+    requestJson<DossierResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/dossier`, {
+      method: "PUT",
+      body: { metadata },
+    }),
+
+  listPhotos: (sessionId: string, signal?: AbortSignal) =>
+    requestJson<PhotoListResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/photos`, {
+      signal,
+    }),
+
+  uploadPhoto: (sessionId: string, payload: UploadPhotoRequest) =>
+    requestJson<UploadPhotoResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/photos`, {
+      method: "POST",
+      body: payload,
+    }),
+
+  updatePhoto: (sessionId: string, photoId: string, payload: UpdatePhotoRequest) =>
+    requestJson<PhotoListResponse>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/photos/${encodeURIComponent(photoId)}`,
+      {
+        method: "PUT",
+        body: payload,
+      },
+    ),
+
+  deletePhoto: (sessionId: string, photoId: string) =>
+    requestJson<PhotoListResponse>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/photos/${encodeURIComponent(photoId)}`,
+      {
+        method: "DELETE",
+      },
+    ),
+
+  photoImageUrl: (sessionId: string, photoId: string, cacheKey?: string | number) =>
+    `/api/sessions/${encodeURIComponent(sessionId)}/photos/${encodeURIComponent(photoId)}/image${
+      cacheKey !== undefined ? `?k=${encodeURIComponent(String(cacheKey))}` : ""
+    }`,
+
+  exportArtifact(
     sessionId: string,
     params: {
       format: "dxf" | "pdf" | "svg" | "json";
@@ -290,34 +379,24 @@ export const scan2planApi = {
       include_underlay: boolean;
     },
   ): Promise<{ blob: Blob; filename: string; contentType: string }> {
-    let res: Response;
-    try {
-      res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/export`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Scan2Plan-Client": SCAN2PLAN_CLIENT_HEADER,
-        },
-        body: JSON.stringify(params),
-      });
-    } catch {
-      throw new ApiError(
-        0,
-        "NETWORK_ERROR",
-        "Brak połączenia z lokalnym serwerem Scan2Plan AI podczas eksportu dokumentu.",
-      );
-    }
-    if (!res.ok) {
-      throw await parseErrorResponse(res);
-    }
-    const disposition = res.headers.get("content-disposition") ?? "";
-    const match = disposition.match(/filename="?([^";]+)"?/i);
-    const filename = match?.[1] ?? `scan2plan_export.${params.format}`;
-    return {
-      blob: await res.blob(),
-      filename,
-      contentType: res.headers.get("content-type") ?? "application/octet-stream",
-    };
+    return downloadPostBlob(
+      `/api/sessions/${encodeURIComponent(sessionId)}/export`,
+      params,
+      `scan2plan_export.${params.format}`,
+    );
+  },
+
+  exportDocsArtifact(
+    sessionId: string,
+    params: ExportDocsRequest,
+  ): Promise<{ blob: Blob; filename: string; contentType: string }> {
+    const ext = params.format === "photos_pdf" ? "pdf" : params.format;
+    const suffix = params.format === "photos_pdf" ? "_dokumentacja_foto" : "";
+    return downloadPostBlob(
+      `/api/sessions/${encodeURIComponent(sessionId)}/export-docs`,
+      params,
+      `scan2plan_export${suffix}.${ext}`,
+    );
   },
 };
 

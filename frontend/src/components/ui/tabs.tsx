@@ -11,6 +11,7 @@ interface TabsProps<T extends string> {
   items: TabItem<T>[];
   value: T;
   onValueChange: (value: T) => void;
+  disabled?: boolean;
   className?: string;
 }
 
@@ -18,6 +19,7 @@ export function Tabs<T extends string>({
   items,
   value,
   onValueChange,
+  disabled = false,
   className,
 }: TabsProps<T>) {
   return (
@@ -30,9 +32,10 @@ export function Tabs<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
+            disabled={disabled}
             onClick={() => onValueChange(item.id)}
             className={cn(
-              "inline-flex items-center gap-1.5 border-b-2 px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+              "inline-flex items-center gap-1.5 border-b-2 px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap disabled:pointer-events-none disabled:opacity-50",
               active
                 ? "border-blue-600 bg-white text-slate-950"
                 : "border-transparent text-slate-600 hover:bg-slate-200/60 hover:text-slate-900",

@@ -3,6 +3,7 @@ import {
   Compass,
   Download,
   FilePlus2,
+  FileText,
   PanelBottom,
   PanelLeft,
   PanelRight,
@@ -29,6 +30,7 @@ interface TopBarProps {
   onRedo: () => void;
   onSave: () => void;
   onOpenSaveAs: () => void;
+  onOpenDossier: () => void;
   onOpenExport: () => void;
   onOpenNewProject: () => void;
 }
@@ -46,6 +48,7 @@ export function TopBar({
   onRedo,
   onSave,
   onOpenSaveAs,
+  onOpenDossier,
   onOpenExport,
   onOpenNewProject,
 }: TopBarProps) {
@@ -180,11 +183,21 @@ export function TopBar({
           <span className="hidden md:inline">Zapisz jako</span>
         </Button>
         <Button
+          variant="graphite"
+          size="sm"
+          disabled={!session || busy}
+          onClick={onOpenDossier}
+          title="Karta lokalu, zdjęcia i braki danych (dossier)"
+        >
+          <FileText className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">Dokumentacja</span>
+        </Button>
+        <Button
           variant="default"
           size="sm"
           disabled={!session || busy}
           onClick={onOpenExport}
-          title="Eksportuj zweryfikowany DXF / PDF / SVG / JSON"
+          title="Eksportuj DXF / PDF / SVG / JSON / DOCX / XLSX / Foto PDF / ZIP"
         >
           <Download className="h-3.5 w-3.5" />
           <span>Eksportuj</span>
