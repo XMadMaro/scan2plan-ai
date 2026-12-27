@@ -1,7 +1,7 @@
 # PROGRESS.md – Scan2Plan AI
 
 - **Aktualna wersja**: v0.5 – Audio and AI (`ZATWIERDZONY` — podetapy **005A–005D** ukończone i odebrane przez użytkownika; v0.4.0 w release `0.4.0`)
-- **Aktualne zadanie**: `tasks/006-automatic-documentation.md` (v0.6 – Automatic Documentation) — **006A `ZATWIERDZONY`**, **006B `W TOKU`**, 006C–006D nierozpoczęte (v0.5 `005A–005D` `ZATWIERDZONY`)
+- **Aktualne zadanie**: `tasks/006-automatic-documentation.md` (v0.6 – Automatic Documentation) — **006A i 006B `ZATWIERDZONY`**, **006C `W TOKU`**, 006D nierozpoczęte (v0.5 `005A–005D` `ZATWIERDZONY`)
 - **Status 005C i 005D**: `ZATWIERDZONY` (decyzja użytkownika 2026-12-27; `005C` commit `f84bb5b`; `005D`: `31 Vitest`, `tsc -b --noEmit`, `vite build`, `771 passed, 5 warnings`, re-audyt read-only `ZATWIERDZALNE`, przeglądarka live `10/10 PASS` bez klucza API)
 - **Status 005A i 005B**: `ZATWIERDZONY` (decyzja użytkownika 2026-12-27 po live testach: `gemini-3.5-flash-lite` `19/20 PASS`, `0 FAIL`, `0` wycieków wymyślonych wymiarów + `gemini-transcribe-1` na prawdziwym nagraniu `113,4 s` / `2,12 s` / `6/6` liczb zgodnych z dalmierzem; niezależny audyt/re-audyt `f19360f`: 9/9 uwag do kodu zamknięte; `742+ pytest` + `271` testów AI po `e557482`; lokalny Ollama i nagranie 8–10 min pozostają opcjonalne)
 - **Status v0.4**: ZATWIERDZONY (v0.4.0 — **`157 pytest` + `24 Vitest` + `tsc -b` + `vite build`** zielone; niezależne audyty/re-audyty read-only **004A `12/12`, 004B `17/17 + 2/2`, 004C `12/12 + #N1/#N2`, 004D `11/11 + 9/9` CLOSED**; przeglądarka live `0 błędów`)
@@ -190,6 +190,12 @@
 - Niezależny audyt i re-audyt read-only `006A`: `0 CRITICAL`; wszystkie **`HIGH #1`, `MEDIUM #1–#4`, `LOW #1–#5, #7–#8` `CLOSED`**, werdykt **`ZATWIERDZALNE`**.
 - Testy: `tests/test_documentation_xlsx.py` (`RED`: `6 failed, 5 passed` → `11 passed`; po audycie `RED`: `3 failed, 11 passed in 3.83s` → `GREEN`: **`14 passed in 5.61s`**); pełna regresja backendu przed poprawkami audytu **`782 passed, 5 warnings in 125.63s`** (niezwiązane testy bez zmian).
 
+## Sesja 2026-12-27 – TASK 006B (`ZATWIERDZONY`)
+- `src/scan2plan/docx_export.py` (nowy): leniwy import `python-docx` (`DocsDependencyError`), karta lokalu, opcjonalny deterministyczny rzut poglądowy 2D renderowany przez Pillow (`max 16×10,5 cm`), opis techniczny i tabele (`Powierzchnia geometryczna podłogi [m²]`, `PN-ISO 9836`/`PN-70/B-02365`, `WALL_STRUCTURAL_DISCLAIMER`, `_OPENING_DOUBLE_COUNT_NOTE`, `brak danych` zamiast `0`), wykaz zdjęć z ostrzeżeniem o osieroconych elementach, protokół wyłącznie z pustymi liniami na podpis odręczny, klauzula robocza w nagłówku i stopce każdej strony, atomowy zapis (`os.close(fd)` w `try:`) + rygorystyczny `verify_docx()` (per sekcja, ID w kolumnie 0 wszystkich tabel, `brak danych` w tabeli `Parametr`).
+- `src/scan2plan/photo_pdf_export.py` (nowy): `sanitize_photo_bytes()` (whitelista `JPEG`/`PNG`/`WEBP`, `_PILLOW_LIMIT_LOCK` + `MAX_UNDERLAY_PIXELS`, limit `15 MB`, `ImageOps.exif_transpose()`, spłaszczanie przezroczystości także dla `PA`/`tRNS` na białe tło, odbudowa z `Image.frombytes("RGB", ...)` usuwająca EXIF/GPS/XMP/IPTC/ICC/COM, `content_type="image/jpeg"`), `_resolve_photo_file()` (reużywa `_validate_safe_relative_path()`, blokuje symlinki pośrednie i końcowe) + `_read_photo_bounded()` (`O_NOFOLLOW`), pre-walidacja wszystkich zdjęć przed zapisem, `export_photo_pdf()` (`2` zdjęcia/stronę A4, `meta_h = 31 mm` z `_break_long_word` i `_fit_single_line`, `0` zdjęć obsługiwane) + `verify_photo_pdf()` (`draft_notice` >= 2×/stronę, kontrola metadanych PDF pod kątem ścieżki hosta, per-orphan).
+- Audyt i re-audyt read-only `006B`: `0 CRITICAL`; **`HIGH #1–#3`, `MEDIUM #1–#4`, `LOW #1–#4` wszystkie `CLOSED`**, werdykt **`ZATWIERDZALNE`**.
+- Testy: `tests/test_documentation_docx_and_photos.py` (`6 passed in 2.38s`; po audycie `RED`: `1 failed, 6 passed in 2.34s` → `GREEN`: **`7 passed in 2.81s`**).
+
 ## Następny krok
-- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `origin/main` na `4f1addc`).
-- **006A: `ZATWIERDZONY`** (decyzja użytkownika 2026-12-27). W realizacji: **TASK 006B** (`DOCX` karta lokalu/opis/protokół + foto `PDF` z pełnym stripem EXIF/XMP/IPTC).
+- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `origin/main` na `4f1addc`, lokalny `8e6112d` z `006A`).
+- **006A i 006B: `ZATWIERDZONY`** (decyzja użytkownika 2026-12-27). W realizacji: **TASK 006C** (transakcyjny `ZIP`, wydzielony `docs_api.py` `APIRouter`, wspólny helper uploadu w `workspace.py`, CLI `export-docs` / `export-package`).

@@ -1,6 +1,6 @@
 # TASK 006 – Automatic Documentation (v0.6)
 
-**Status:** **`W TOKU`** — **006A `ZATWIERDZONY`** (odebrane przez użytkownika 2026-12-27; `14 passed`, re-audyt read-only `ZATWIERDZALNE`), **006B `W TOKU`**, 006C–006D `NIEROZPOCZĘTE`.
+**Status:** **`W TOKU`** — **006A `ZATWIERDZONY`** (`8e6112d`), **006B `ZATWIERDZONY`** (odebrane przez użytkownika 2026-12-27; `7 passed`, re-audyt read-only `ZATWIERDZALNE`), **006C `W TOKU`**, 006D `NIEROZPOCZĘTE`.
 
 ## 1. Cel etapu v0.6
 Deterministyczny generator roboczej dokumentacji technicznej (karta lokalu i opis techniczny `DOCX`, zestawienia `XLSX` z formułami, dokumentacja fotograficzna `PDF`, protokół pomiarowy i transakcyjna paczka `ZIP` z manifestem SHA-256) zasilany wyłącznie z pojedynczego źródła prawdy `Apartment`, w 100% offline i z ponowną weryfikacją każdego wygenerowanego pliku.
@@ -10,8 +10,8 @@ Deterministyczny generator roboczej dokumentacji technicznej (karta lokalu i opi
 | Podetap | Zakres | Nowe zależności | Status |
 |---|---|---|---|
 | **006A** | Kontrakty `DocumentationDossier` (osobny plik poza `Apartment` `1.0–1.2`, kluczowany po nazwie/hashu pliku projektu), sanitizator tekstu XML/Excel, eksport `XLSX` (6 arkuszy: `Podsumowanie`, `Pomieszczenia`, `Ściany`, `Otwory`, `Walidacja i braki`, `Zdjęcia`, formuły `IF(COUNT(...)<COUNTA(...),"brak danych",SUM(...))`, ochrona przed formula injection, `verify_xlsx()`) | opcjonalna grupa `[docs]`: `openpyxl` (+ `python-docx` przygotowane pod `006B`) | `ZATWIERDZONY` |
-| **006B** | Eksport `DOCX` (karta lokalu, opis techniczny, tabele, ostrzeżenia konstrukcyjne, protokół z pustą linią na podpis, opcjonalny rzut 2D, `verify_docx()`) oraz foto `PDF` (EXIF transpose, pełny strip EXIF/XMP/IPTC, `_PILLOW_LIMIT_LOCK`, limit `50` zdjęć / `15 MB`, whitelista `.jpg/.jpeg/.png/.webp`, `verify_photo_pdf()`) | opcjonalna grupa `[docs]`: `python-docx` (+ istniejące `reportlab`/`pypdf`/`pillow`) | `W TOKU` |
-| **006C** | Transakcyjny `ZIP` (`package_export.py`, jeden snapshot i jedna rewizja `Apartment`, stałe płaskie ścieżki, oczyszczone obrazy bez EXIF/GPS, `manifest.json` SHA-256 bez ścieżek hosta, `testzip()`, obrona przed Zip Slip / symlinkami POSIX / zip bomb), `workspace.py` (`dossiers/`, `photos/`), CLI (`export-docs` / `export-package`), endpointy FastAPI | brak | `NIEROZPOCZĘTE` |
+| **006B** | Eksport `DOCX` (karta lokalu, opis techniczny, tabele, ostrzeżenia konstrukcyjne, protokół z pustą linią na podpis, opcjonalny rzut 2D, `verify_docx()`) oraz foto `PDF` (EXIF transpose, pełny strip EXIF/XMP/IPTC, `_PILLOW_LIMIT_LOCK`, limit `50` zdjęć / `15 MB`, whitelista `.jpg/.jpeg/.png/.webp`, `verify_photo_pdf()`) | opcjonalna grupa `[docs]`: `python-docx` (+ istniejące `reportlab`/`pypdf`/`pillow`) | `ZATWIERDZONY` |
+| **006C** | Transakcyjny `ZIP` (`package_export.py`, jeden snapshot i jedna rewizja `Apartment`, stałe płaskie ścieżki, oczyszczone obrazy bez EXIF/GPS, `manifest.json` SHA-256 bez ścieżek hosta, `testzip()`, obrona przed Zip Slip / symlinkami POSIX / zip bomb), `workspace.py` (`dossiers/`, `photos/`), CLI (`export-docs` / `export-package`), wydzielony `docs_api.py` (`APIRouter`) | brak | `W TOKU` |
 | **006D** | Frontend: kontrakty/metody API, rozszerzenie `ExportDialog` o `DOCX` / `XLSX` / `Foto PDF` / `ZIP`, osobny dialog „Dokumentacja i zdjęcia” (metadane karty, upload/opis/przypinanie zdjęć, `Vitest` + `tsc` + `vite build` + weryfikacja live) | brak | `NIEROZPOCZĘTE` |
 
 ## 3. Stałe zasady bezpieczeństwa i wiarygodności danych
