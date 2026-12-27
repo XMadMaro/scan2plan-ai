@@ -17,6 +17,7 @@ import pytest
 
 import scan2plan.gemini_adapter as gemini
 from scan2plan.ai_proposals import (
+    AI_FORBIDDEN_STATUSES,
     MAX_TRANSCRIPT_CHARS,
     FieldNoteTranscript,
     ProposalStatus,
@@ -254,6 +255,33 @@ def test_schema_names_every_operation_and_no_other(server: FakeGemini, multi: Ap
     names = {c.model_fields["operation"].default for c in get_args(get_args(EditOperation)[0])}
     assert set(operation["properties"]["operation"]["enum"]) == names and len(names) == 11
     assert operation["required"] == ["operation"]
+
+
+def test_schema_declares_all_ai_fillable_operation_fields_flatly(server: FakeGemini, multi: Apartment) -> None:
+    """Gemini omits undeclared keys when only additionalProperties=True is set."""
+    server.reply = lambda: _done(json.dumps(ENVELOPE))
+    GeminiProposalExtractor().extract(NOTE, build_context_summary(multi))
+    operation = server.seen[0][2]["response_format"]["schema"]["$defs"]["AiProposalDraft"]["properties"]["operation"]
+    props = operation["properties"]
+
+    assert operation["additionalProperties"] is False
+    expected_fields = {
+        name
+        for contract in get_args(get_args(EditOperation)[0])
+        for name in contract.model_fields
+        if name not in {"expected_revision", "source", "status", "height_source", "height_status", "structural_type"}
+        and not name.startswith("clear_")
+    }
+    assert set(props) == expected_fields
+    assert {"room_id", "height_m", "segment_id", "width_m", "distance_from_ref_m", "connects_room_ids"} <= set(props)
+    assert props["room_id"] == {"type": "string"}
+    assert props["height_m"] == {"type": "number"}
+    assert props["connects_room_ids"] == {"type": "array", "items": {"type": "string"}}
+    assert props["opening_type"] == {"type": "string", "enum": ["door", "window", "passage"]}
+    assert set(props["new_status"]["enum"]).isdisjoint(AI_FORBIDDEN_STATUSES)
+    for field_name, field_schema in props.items():
+        assert "$ref" not in field_schema, f"Unresolved $ref in {field_name}"
+        assert "anyOf" not in field_schema, f"Nested anyOf in {field_name}"
 
 
 @pytest.mark.parametrize("content", ["", "nie json", "[]", '{"proposals": [], "extra": 1}', '{"proposals": [NaN]}'])

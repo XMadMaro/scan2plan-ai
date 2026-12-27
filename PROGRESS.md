@@ -146,6 +146,11 @@
 - Po niezależnym audycie poprawiono uwagi 1–9 (`tests/test_audit_005b_fixes.py`); szczegóły: `tasks/005-audio-and-ai.md`, sekcja 5.5.
 - Decyzja po re-audycie: AI nie wymyśla żadnych wymiarów nieobecnych w notatce (`tests/test_ai_no_guessed_dimensions.py`).
 
+## Sesja 2026-12-25 – poprawka schematu Gemini (`_proposal_schema`)
+- Próba na żywym `gemini-3.5-flash-lite` (2026-12-23, `rostka_sala_glowna.json`) ujawniła, że schemat z `additionalProperties: True` i samym polem `operation` powoduje obcinanie `room_id`/`height_m` przez dekoder Gemini (`{"operation": {"operation": "update_room"}}`).
+- Wdrożono płaski schemat wszystkich pól operacji (`_flatten_operation_properties()` w `src/scan2plan/gemini_adapter.py`, `additionalProperties: False`, bez `_PROGRAM_FIELDS` i `clear_*`, `new_status` bez `AI_FORBIDDEN_STATUSES`), w cyklu `RED -> GREEN` (`test_schema_declares_all_ai_fillable_operation_fields_flatly`).
+- `GET /v1beta/models` (2026-12-25) potwierdził dostępność `gemini-transcribe-1` i `gemini-3.5-flash-lite` (`HTTP 200`). `transcribe` nadal wymaga próby na prawdziwym nagraniu głosowym.
+
 ## Następny krok
-- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`).
-- Odbiór **005A i 005B**: próba Gemini na prawdziwych nagraniach z kluczem użytkownika. **005C** dopiero po osobnej zgodzie użytkownika.
+- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `main` na `16f37fd` + niecommitowana poprawka `_proposal_schema`).
+- Odbiór **005A i 005B**: rotacja klucza Gemini, próba `transcribe` na prawdziwym nagraniu głosowym i decyzja o scaleniu/commicie poprawki. **005C** dopiero po osobnej zgodzie użytkownika.

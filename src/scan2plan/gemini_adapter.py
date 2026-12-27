@@ -21,7 +21,12 @@ import time
 from collections.abc import Mapping
 from typing import Any, get_args
 
-from scan2plan.ai_proposals import MAX_TRANSCRIPT_CHARS, AiProposalBatch, FieldNoteTranscript
+from scan2plan.ai_proposals import (
+    AI_FORBIDDEN_STATUSES,
+    MAX_TRANSCRIPT_CHARS,
+    AiProposalBatch,
+    FieldNoteTranscript,
+)
 from scan2plan.audio import PreparedRecording, transcript_id_for
 from scan2plan.edit_operations import EditOperation
 from scan2plan.llm_adapter import (
@@ -34,6 +39,7 @@ from scan2plan.llm_adapter import (
     LlmResponseError,
     LlmTimeoutError,
     LlmUnavailableError,
+    _PROGRAM_FIELDS,
     _response_format,
     build_user_message,
     exchange_json,
@@ -190,19 +196,49 @@ class GeminiTranscriber:
         )
 
 
-def _proposal_schema() -> dict[str, Any]:
-    """Shared schema with the operation names spelled out.
+def _flatten_operation_properties() -> dict[str, Any]:
+    """Flatten AI-fillable fields from all EditOperation contracts into one JSON Schema object map."""
+    raw_props: dict[str, dict[str, Any]] = {}
+    for contract in get_args(get_args(EditOperation)[0]):
+        cschema = contract.model_json_schema()
+        cdefs = cschema.get("$defs", {})
+        for name, prop in cschema.get("properties", {}).items():
+            if name in _PROGRAM_FIELDS or name.startswith("clear_") or name in raw_props:
+                continue
+            if "$ref" in prop:
+                prop = cdefs.get(prop["$ref"].rsplit("/", 1)[-1], prop)
+            elif "anyOf" in prop:
+                non_null = [item for item in prop["anyOf"] if item != {"type": "null"}]
+                if len(non_null) == 1:
+                    inner = non_null[0]
+                    if "$ref" in inner:
+                        inner = cdefs.get(inner["$ref"].rsplit("/", 1)[-1], inner)
+                    prop = inner
+            clean: dict[str, Any] = {k: v for k, v in prop.items() if k in ("type", "enum", "items")}
+            if clean.get("type") == "array" and isinstance(clean.get("items"), dict):
+                clean["items"] = {k: v for k, v in clean["items"].items() if k in ("type", "enum")}
+            if name == "new_status" and isinstance(clean.get("enum"), list):
+                clean["enum"] = [s for s in clean["enum"] if s not in AI_FORBIDDEN_STATUSES]
+            raw_props[name] = clean
+    return dict(sorted(raw_props.items()))
 
-    Operation fields are described in the prompt and checked by the validator. A union of all eleven
-    contracts could exceed the size of schema Gemini accepts.
+
+def _proposal_schema() -> dict[str, Any]:
+    """Shared schema declaring all operation names and AI-fillable fields flatly.
+
+    Gemini's structured-output decoder omits undeclared keys when only ``additionalProperties: true``
+    is provided, while a full 11-way union can exceed accepted schema complexity.
     """
     schema = _response_format()
     names = [c.model_fields["operation"].default for c in get_args(get_args(EditOperation)[0])]
     schema["$defs"]["AiProposalDraft"]["properties"]["operation"] = {
         "type": "object",
-        "properties": {"operation": {"type": "string", "enum": names}},
+        "properties": {
+            "operation": {"type": "string", "enum": names},
+            **_flatten_operation_properties(),
+        },
         "required": ["operation"],
-        "additionalProperties": True,
+        "additionalProperties": False,
     }
     return schema
 
