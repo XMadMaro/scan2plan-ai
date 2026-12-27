@@ -1,0 +1,28 @@
+{
+  "baseline_file": "renovation_baseline.json",
+  "target_file": "renovation_target.json",
+  "mode": "id_and_geometry",
+  "same_project_id": true,
+  "baseline_state": "observed",
+  "target_state": "proposed",
+  "expected_counts": {
+    "rooms_unchanged": 0,
+    "rooms_modified": 2,
+    "rooms_added": 1,
+    "rooms_removed": 0,
+    "walls_unchanged": 6,
+    "walls_modified": 1,
+    "walls_added": 1,
+    "walls_removed": 0,
+    "openings_unchanged": 2,
+    "openings_modified": 0,
+    "openings_added": 1,
+    "openings_removed": 0,
+    "openings_bricked_up": 1,
+    "openings_pierced": 1,
+    "geometry_matched_count": 1
+  },
+  "expected_floor_area_delta_m2": 6.0,
+  "expected_critical_warning_codes": ["LOAD_BEARING_WALL_PIERCED"],
+  "expected_warning_codes": ["STRUCTURAL_TYPE_CHANGED", "UNKNOWN_WALL_MODIFIED"]
+}

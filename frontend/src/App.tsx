@@ -1,12 +1,14 @@
 import { AlertCircle, CheckCircle2, FilePlus2, FolderOpen, X } from "lucide-react";
 import * as React from "react";
 import { BottomDock, type BottomTabId } from "@/components/BottomDock";
+import { CloneStateDialog } from "@/components/CloneStateDialog";
 import {
   ExportDialog,
   ExternalConflictDialog,
   SaveAsDialog,
   UnsavedChangesDialog,
 } from "@/components/Dialogs";
+import { DiffPanel } from "@/components/DiffPanel";
 import { DossierDialog } from "@/components/DossierDialog";
 import { LeftSidebar } from "@/components/LeftSidebar";
 import { NewProjectWizard } from "@/components/NewProjectWizard";
@@ -17,11 +19,14 @@ import { ViewportSvg } from "@/components/ViewportSvg";
 import { Button } from "@/components/ui/button";
 import { ApiError, scan2planApi, triggerBlobDownload } from "@/lib/api";
 import type {
+  CloneStateRequest,
+  DiffSourceRef,
   EditImpactPreview,
   EditOperation,
   EvaluatedProposalBatch,
   ExportDocsRequest,
   LayerVisibility,
+  ProjectChangeLog,
   ProjectSummary,
   ProposalAssessment,
   SceneSegment,
@@ -83,6 +88,13 @@ export function App() {
   const [exportOpen, setExportOpen] = React.useState(false);
   const [exportError, setExportError] = React.useState<string | null>(null);
   const [dossierOpen, setDossierOpen] = React.useState(false);
+  const [cloneStateOpen, setCloneStateOpen] = React.useState(false);
+  const [cloneStateError, setCloneStateError] = React.useState<string | null>(null);
+  const [diffOpen, setDiffOpen] = React.useState(false);
+  const [diffInitialBaseline, setDiffInitialBaseline] = React.useState<DiffSourceRef | null>(null);
+  const [diffInitialTarget, setDiffInitialTarget] = React.useState<DiffSourceRef | null>(null);
+  const [changeLog, setChangeLog] = React.useState<ProjectChangeLog | null>(null);
+  const [changeLogPersisted, setChangeLogPersisted] = React.useState(false);
   const [saveAsOpen, setSaveAsOpen] = React.useState(false);
   const [conflictOpen, setConflictOpen] = React.useState(false);
   const [wizardOpen, setWizardOpen] = React.useState(false);
@@ -129,6 +141,8 @@ export function App() {
   const anyDialogOpen =
     exportOpen ||
     dossierOpen ||
+    cloneStateOpen ||
+    diffOpen ||
     saveAsOpen ||
     conflictOpen ||
     wizardOpen ||
@@ -171,6 +185,26 @@ export function App() {
     [showError],
   );
 
+  const loadChangeLog = React.useCallback(
+    async (targetSessionId: string) => {
+      try {
+        const res = await scan2planApi.getChangeLog(targetSessionId);
+        if (sessionIdRef.current !== targetSessionId) return;
+        setChangeLog(res.change_log);
+        setChangeLogPersisted(res.persisted);
+      } catch (err) {
+        if (sessionIdRef.current === targetSessionId) {
+          setChangeLog(null);
+          setChangeLogPersisted(false);
+          if (err instanceof ApiError && (err.status === 403 || err.status === 409 || err.status === 422)) {
+            showError(err);
+          }
+        }
+      }
+    },
+    [showError],
+  );
+
   const openProjectNow = React.useCallback(
     async (relativePath: string, opts?: { closePreviousFirst?: boolean }): Promise<boolean> => {
       if (busyRef.current || dossierBusyRef.current) return false;
@@ -185,6 +219,8 @@ export function App() {
             sessionIdRef.current = null;
           }
           setSession(null);
+          setChangeLog(null);
+          setChangeLogPersisted(false);
           setSelected(null);
           setPreview(null);
           setPendingOp(null);
@@ -200,6 +236,8 @@ export function App() {
         sessionIdRef.current = opened.session_id;
         setSession(opened);
         setDossierOpen(false);
+        setChangeLog(null);
+        setChangeLogPersisted(false);
         setSelected(null);
         setPreview(null);
         setPendingOp(null);
@@ -207,6 +245,7 @@ export function App() {
         setPickedAnchorVertexId(null);
         clearAiState();
         setBottomTab("validation");
+        void loadChangeLog(opened.session_id);
         if (!opts?.closePreviousFirst && prevSessionId && prevSessionId !== opened.session_id) {
           void scan2planApi.closeSession(prevSessionId).catch(() => {});
         }
@@ -218,7 +257,7 @@ export function App() {
         if (seq === openSeqRef.current) setBusySync(false);
       }
     },
-    [setBusySync, showError, clearAiState],
+    [setBusySync, showError, clearAiState, loadChangeLog],
   );
 
   // Initial load: fetch project list and open apartment_multi_room.json if present
@@ -498,6 +537,7 @@ export function App() {
         );
         setConflictOpen(false);
         setNotice({ kind: "success", message: `Zapisano projekt „${res.relative_path}”.` });
+        void loadChangeLog(reqSessionId);
         void loadProjects({ silentError: true });
         return true;
       } catch (err) {
@@ -513,7 +553,7 @@ export function App() {
         setBusySync(false);
       }
     },
-    [session, setBusySync, showError, loadProjects],
+    [session, setBusySync, showError, loadProjects, loadChangeLog],
   );
 
   const handleSaveAs = async (relativePath: string, overwrite: boolean) => {
@@ -538,9 +578,88 @@ export function App() {
       setSaveAsOpen(false);
       setConflictOpen(false);
       setNotice({ kind: "success", message: `Zapisano kopię jako „${res.relative_path}”.` });
+      void loadChangeLog(reqSessionId);
       void loadProjects({ silentError: true });
     } catch (err) {
       if (sessionIdRef.current === reqSessionId) showError(err);
+    } finally {
+      setBusySync(false);
+    }
+  };
+
+  const handleCloneState = async (payload: CloneStateRequest) => {
+    if (!session || busyRef.current || aiBusyRef.current || dossierBusyRef.current) return;
+    const reqSessionId = session.session_id;
+    setBusySync(true);
+    setCloneStateError(null);
+    setNotice(null);
+    try {
+      const res = await scan2planApi.cloneState(reqSessionId, payload);
+      if (sessionIdRef.current !== reqSessionId) {
+        if (res.session) {
+          void scan2planApi.closeSession(res.session.session_id).catch(() => {});
+        }
+        return;
+      }
+      if (res.session) {
+        if (reqSessionId !== res.session.session_id) {
+          void scan2planApi.closeSession(reqSessionId).catch(() => {});
+        }
+        sessionIdRef.current = res.session.session_id;
+        setSession(res.session);
+        setDossierOpen(false);
+        setSelected(null);
+        setPreview(null);
+        setPendingOp(null);
+        setPickingAnchorSegment(null);
+        setPickedAnchorVertexId(null);
+        clearAiState();
+        setChangeLog(res.change_log);
+        setChangeLogPersisted(true);
+        setBottomOpen(true);
+        setBottomTab("history");
+      }
+      setCloneStateOpen(false);
+      setCloneStateError(null);
+      setNotice({
+        kind: "success",
+        message: `Utworzono nowy stan „${res.project.relative_path}” (${res.project.state}).`,
+      });
+      void loadProjects({ silentError: true });
+    } catch (err) {
+      if (sessionIdRef.current === reqSessionId) {
+        const msg =
+          err instanceof ApiError
+            ? `${err.message} [${err.code}]`
+            : err instanceof Error
+              ? err.message
+              : "Nie udało się sklonować stanu projektu.";
+        setCloneStateError(msg);
+        showError(err);
+      }
+    } finally {
+      setBusySync(false);
+    }
+  };
+
+  const handleCreateSnapshot = async (label: string, note: string | null): Promise<boolean> => {
+    if (!session || busyRef.current || aiBusyRef.current || dossierBusyRef.current) return false;
+    const reqSessionId = session.session_id;
+    setBusySync(true);
+    setNotice(null);
+    try {
+      const res = await scan2planApi.createSnapshot(reqSessionId, { label, note });
+      if (sessionIdRef.current !== reqSessionId) return false;
+      setChangeLog(res.change_log);
+      setChangeLogPersisted(true);
+      setNotice({
+        kind: "success",
+        message: `Utworzono snapshot „${res.snapshot.label}” (${res.snapshot.snapshot_id}).`,
+      });
+      return true;
+    } catch (err) {
+      if (sessionIdRef.current === reqSessionId) showError(err);
+      return false;
     } finally {
       setBusySync(false);
     }
@@ -713,6 +832,15 @@ export function App() {
         onRedo={() => void handleRedo()}
         onSave={() => void handleSave(false)}
         onOpenSaveAs={() => setSaveAsOpen(true)}
+        onOpenCloneState={() => {
+          setCloneStateError(null);
+          setCloneStateOpen(true);
+        }}
+        onOpenDiff={() => {
+          setDiffInitialBaseline(null);
+          setDiffInitialTarget(null);
+          setDiffOpen(true);
+        }}
         onOpenDossier={() => setDossierOpen(true)}
         onOpenExport={() => {
           setExportError(null);
@@ -826,6 +954,25 @@ export function App() {
             preview={preview}
             history={session?.history ?? []}
             redoHistory={session?.redo_history ?? []}
+            changeLog={changeLog}
+            changeLogPersisted={changeLogPersisted}
+            onCreateSnapshot={handleCreateSnapshot}
+            onCompareSnapshot={(snapshotId) => {
+              if (!session) return;
+              setDiffInitialBaseline({
+                kind: "snapshot",
+                session_id: session.session_id,
+                snapshot_id: snapshotId,
+              });
+              setDiffInitialTarget({ kind: "session", session_id: session.session_id });
+              setDiffOpen(true);
+            }}
+            onCompareParent={(parentRelPath) => {
+              if (!session) return;
+              setDiffInitialBaseline({ kind: "file", relative_path: parentRelPath });
+              setDiffInitialTarget({ kind: "session", session_id: session.session_id });
+              setDiffOpen(true);
+            }}
             busy={busy || dossierBusy}
             aiBatch={aiBatch}
             dismissedProposalIds={dismissedProposalIds}
@@ -922,6 +1069,36 @@ export function App() {
         />
       )}
 
+      {session && (
+        <CloneStateDialog
+          open={cloneStateOpen}
+          onOpenChange={(nextOpen) => {
+            setCloneStateOpen(nextOpen);
+            if (!nextOpen) setCloneStateError(null);
+          }}
+          sourcePath={session.relative_path}
+          sourceState={session.scene.state}
+          sourceName={session.scene.project_name}
+          modelIsValid={session.validation.is_valid}
+          hasUnsavedSession={session.summary.is_dirty}
+          busy={busy || aiBusy || dossierBusy}
+          error={cloneStateError}
+          onClearError={() => setCloneStateError(null)}
+          onSubmit={(payload) => void handleCloneState(payload)}
+        />
+      )}
+
+      <DiffPanel
+        open={diffOpen}
+        onOpenChange={setDiffOpen}
+        projects={projects}
+        session={session}
+        snapshots={changeLog?.snapshots ?? []}
+        initialBaseline={diffInitialBaseline}
+        initialTarget={diffInitialTarget}
+        onNotice={(kind, message) => setNotice({ kind, message })}
+      />
+
       <SaveAsDialog
         open={saveAsOpen}
         onOpenChange={setSaveAsOpen}
@@ -983,6 +1160,8 @@ export function App() {
             sessionIdRef.current = createdSession.session_id;
             setSession(createdSession);
             setDossierOpen(false);
+            setChangeLog(null);
+            setChangeLogPersisted(false);
             setSelected(null);
             setPreview(null);
             setPendingOp(null);
@@ -991,6 +1170,7 @@ export function App() {
             clearAiState();
             setBottomTab("validation");
             setRightOpen(true);
+            void loadChangeLog(createdSession.session_id);
             setNotice({
               kind: "success",
               message: `Utworzono i otwarto projekt „${relativePath}”.`,

@@ -24,7 +24,7 @@ import tempfile
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 from urllib.parse import urlparse
@@ -56,6 +56,16 @@ from scan2plan.audio import (
     transcript_id_for,
 )
 from scan2plan.calibration import CalibrationError
+from scan2plan.change_history import ChangeHistoryError
+from scan2plan.diff_api import create_diff_router
+from scan2plan.diff_docs_export import DiffDocxVerificationError, DiffXlsxVerificationError
+from scan2plan.diff_dxf_export import DiffDxfVerificationError
+from scan2plan.diff_engine import DiffBlockedError
+from scan2plan.diff_pdf_export import DiffPdfVerificationError
+from scan2plan.diff_svg_export import DiffSvgVerificationError
+from scan2plan.docs_api import create_docs_router
+from scan2plan.documentation import DocsDependencyError, DocumentationError
+from scan2plan.docx_export import DocxVerificationError
 from scan2plan.draft import (
     DraftApartmentPreviewResponse,
     DraftCalibrateRequest,
@@ -67,13 +77,7 @@ from scan2plan.draft import (
     preview_triangulate_draft,
     preview_vectorize_draft,
 )
-from scan2plan.docs_api import create_docs_router
-from scan2plan.documentation import DocsDependencyError, DocumentationError
-from scan2plan.docx_export import DocxVerificationError
 from scan2plan.dxf_export import DxfVerificationError, ExportBlockedError, export_dxf
-from scan2plan.package_export import ZipVerificationError
-from scan2plan.photo_pdf_export import PhotoPdfError, PhotoPdfVerificationError
-from scan2plan.xlsx_export import XlsxVerificationError
 from scan2plan.dxf_import import DxfImportError, extract_dxf_segments
 from scan2plan.edit_history import (
     EditSession,
@@ -121,12 +125,14 @@ from scan2plan.models import (
     UnderlayReference,
     ValidationReport,
 )
+from scan2plan.package_export import ZipVerificationError
 from scan2plan.pdf_export import (
     PdfFontError,
     PdfScaleOverflowError,
     PdfVerificationError,
     export_pdf,
 )
+from scan2plan.photo_pdf_export import PhotoPdfError, PhotoPdfVerificationError
 from scan2plan.scene import SceneDTO
 from scan2plan.svg_export import SvgVerificationError, export_svg
 from scan2plan.triangulation import RoomMeasurementInput, TriangulationError
@@ -141,6 +147,7 @@ from scan2plan.underlay_import import (
 from scan2plan.validation import validate_apartment
 from scan2plan.vectorization import VectorizationError, VectorizationInput
 from scan2plan.workspace import (
+    MAX_PROJECT_JSON_BYTES,
     MAX_RECORDING_UPLOAD_BYTES,
     MAX_UNDERLAY_UPLOAD_BYTES,
     ProjectSummary,
@@ -153,7 +160,9 @@ from scan2plan.workspace import (
     WorkspaceNotFoundError,
     WorkspaceSecurityError,
     WorkspaceStore,
+    _write_atomic,
 )
+from scan2plan.xlsx_export import XlsxVerificationError
 
 MAX_DXF_PREVIEW_SEGMENTS: int = 20_000
 _ALLOWED_PREVIEW_RASTER_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg"})
@@ -176,7 +185,7 @@ class ModelValidationBlockedError(ValueError):
 
 
 def _sanitize_download_stem(project_id: str) -> str:
-    cleaned = _SAFE_FILENAME_RE.sub("_", project_id.strip()).strip("._")
+    cleaned = _SAFE_FILENAME_RE.sub("_", project_id.strip()).strip("._")[:80].rstrip("._")
     return cleaned or "scan2plan_export"
 
 
@@ -877,6 +886,8 @@ class _SessionRecord:
     initial_underlay_base_dir: Path
     disk_sha256: str
     edit_session: EditSession
+    saved_history_entry_ids: set[str] = field(default_factory=set)
+    saved_revision: int = 0
 
 
 def _build_session_response(store: WorkspaceStore, rec: _SessionRecord) -> SessionResponse:
@@ -1101,19 +1112,19 @@ def create_app(
     # Exception handlers (structured Polish JSON, zero host path / traceback leaks)
     @app.exception_handler(WorkspaceSecurityError)
     async def _handle_ws_security(_request: Request, exc: WorkspaceSecurityError) -> JSONResponse:
-        return _error_json(403, exc.code, str(exc))
+        return _error_json(403, exc.code, _sanitize_error_message(str(exc), store.root))
 
     @app.exception_handler(WorkspaceConflictError)
     async def _handle_ws_conflict(_request: Request, exc: WorkspaceConflictError) -> JSONResponse:
-        return _error_json(409, exc.code, str(exc))
+        return _error_json(409, exc.code, _sanitize_error_message(str(exc), store.root))
 
     @app.exception_handler(WorkspaceNotFoundError)
     async def _handle_ws_not_found(_request: Request, exc: WorkspaceNotFoundError) -> JSONResponse:
-        return _error_json(404, exc.code, str(exc))
+        return _error_json(404, exc.code, _sanitize_error_message(str(exc), store.root))
 
     @app.exception_handler(WorkspaceError)
     async def _handle_ws_error(_request: Request, exc: WorkspaceError) -> JSONResponse:
-        return _error_json(422, exc.code, str(exc))
+        return _error_json(422, exc.code, _sanitize_error_message(str(exc), store.root))
 
     @app.exception_handler(StaleRevisionError)
     async def _handle_stale(_request: Request, exc: StaleRevisionError) -> JSONResponse:
@@ -1290,6 +1301,56 @@ def create_app(
     @app.exception_handler(ZipVerificationError)
     async def _handle_zip_verify(_request: Request, exc: ZipVerificationError) -> JSONResponse:
         return _error_json(500, "ZIP_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(DiffBlockedError)
+    async def _handle_diff_blocked(_request: Request, exc: DiffBlockedError) -> JSONResponse:
+        details: dict[str, Any] = {}
+        if exc.baseline_report is not None:
+            details["baseline_report"] = exc.baseline_report.model_dump(mode="json")
+        if exc.target_report is not None:
+            details["target_report"] = exc.target_report.model_dump(mode="json")
+        return _error_json(
+            422,
+            "DIFF_BLOCKED",
+            _sanitize_error_message(str(exc), store.root),
+            details=details or None,
+        )
+
+    @app.exception_handler(ChangeHistoryError)
+    async def _handle_change_history_error(_request: Request, exc: ChangeHistoryError) -> JSONResponse:
+        return _error_json(
+            422, "CHANGE_HISTORY_ERROR", _sanitize_error_message(str(exc), store.root)
+        )
+
+    @app.exception_handler(DiffSvgVerificationError)
+    async def _handle_diff_svg_verify(_request: Request, exc: DiffSvgVerificationError) -> JSONResponse:
+        return _error_json(
+            500, "DIFF_SVG_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root)
+        )
+
+    @app.exception_handler(DiffDxfVerificationError)
+    async def _handle_diff_dxf_verify(_request: Request, exc: DiffDxfVerificationError) -> JSONResponse:
+        return _error_json(
+            500, "DIFF_DXF_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root)
+        )
+
+    @app.exception_handler(DiffPdfVerificationError)
+    async def _handle_diff_pdf_verify(_request: Request, exc: DiffPdfVerificationError) -> JSONResponse:
+        return _error_json(
+            500, "DIFF_PDF_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root)
+        )
+
+    @app.exception_handler(DiffXlsxVerificationError)
+    async def _handle_diff_xlsx_verify(_request: Request, exc: DiffXlsxVerificationError) -> JSONResponse:
+        return _error_json(
+            500, "DIFF_XLSX_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root)
+        )
+
+    @app.exception_handler(DiffDocxVerificationError)
+    async def _handle_diff_docx_verify(_request: Request, exc: DiffDocxVerificationError) -> JSONResponse:
+        return _error_json(
+            500, "DIFF_DOCX_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root)
+        )
 
     @app.exception_handler(ValueError)
     async def _handle_value_error(_request: Request, exc: ValueError) -> JSONResponse:
@@ -1500,20 +1561,60 @@ def create_app(
                     report,
                     "Zapis został zablokowany: model mieszkania zawiera błędy walidacji.",
                 )
+            # Pre-build & validate history sidecar (symlink, schema, project_id, size) BEFORE mutating project file.
+            unsaved_entries = [
+                e for e in rec.edit_session.history if e.entry_id not in rec.saved_history_entry_ids
+            ]
+            op_types = tuple(e.operation_type for e in unsaved_entries)
+            affected: list[str] = []
+            for e in unsaved_entries:
+                for eid in e.affected_element_ids:
+                    if eid not in affected:
+                        affected.append(eid)
+            cur_rev = rec.edit_session.current_revision
+            if unsaved_entries:
+                summary_pl = f"Zapisano zmiany (r{cur_rev}, operacji: {len(unsaved_entries)})."
+            elif cur_rev != rec.saved_revision:
+                summary_pl = f"Zapisano stan po cofnięciu/ponowieniu operacji (r{cur_rev})."
+            else:
+                summary_pl = f"Zapisano plik projektu (r{cur_rev})."
+            prepared_log = store.prepare_change_event(
+                apt,
+                rec.relative_path,
+                event_kind="saved",
+                revision=cur_rev,
+                summary_pl=summary_pl,
+                operation_types=op_types,
+                affected_element_ids=tuple(affected),
+            )
+            backup_bytes: bytes | None = None
+            if rec.resolved_path.is_file() and rec.resolved_path.stat().st_size <= MAX_PROJECT_JSON_BYTES:
+                backup_bytes = rec.resolved_path.read_bytes()
             saved_path, new_sha = store.write_apartment_atomic(
                 rec.relative_path,
                 apt,
                 expected_sha256=rec.disk_sha256,
                 force_external_conflict=req.force_overwrite,
             )
+            try:
+                store.write_change_log(prepared_log)
+            except BaseException:
+                if backup_bytes is not None:
+                    try:
+                        _write_atomic(saved_path, backup_bytes, "Przywracanie pliku po błędzie zapisu historii.")
+                    except OSError:
+                        pass
+                raise
             rec.resolved_path = saved_path
             rec.disk_sha256 = new_sha
+            rec.saved_revision = cur_rev
+            rec.saved_history_entry_ids = {e.entry_id for e in rec.edit_session.history}
             rec.edit_session.mark_saved()
             return SaveResponse(
                 session_id=rec.session_id,
                 relative_path=rec.relative_path,
                 sha256=new_sha,
-                revision=rec.edit_session.current_revision,
+                revision=cur_rev,
                 is_dirty=rec.edit_session.is_dirty,
                 external_change_detected=False,
             )
@@ -1529,21 +1630,67 @@ def create_app(
                     report,
                     "Zapis jako nowy plik został zablokowany: model mieszkania zawiera błędy walidacji.",
                 )
+            old_rel = rec.relative_path
+            cur_rev = rec.edit_session.current_revision
+            unsaved_entries = [
+                e for e in rec.edit_session.history if e.entry_id not in rec.saved_history_entry_ids
+            ]
+            affected: list[str] = []
+            for e in unsaved_entries:
+                for eid in e.affected_element_ids:
+                    if eid not in affected:
+                        affected.append(eid)
+            # Pre-validate destination path & history sidecar BEFORE writing project file!
+            dest_resolved = store.resolve_workspace_path(
+                req.relative_path, require_json=True, must_exist=False, forbid_final_symlink=True
+            )
+            dest_rel = store.to_relative_posix(dest_resolved)
+            prepared_log = store.prepare_change_event(
+                apt,
+                dest_rel,
+                event_kind="saved_as",
+                revision=cur_rev,
+                summary_pl=f"Zapisano jako nowy plik z '{old_rel}' (r{cur_rev}).",
+                operation_types=tuple(e.operation_type for e in unsaved_entries),
+                affected_element_ids=tuple(affected),
+            )
+            target_existed = dest_resolved.exists()
+            backup_bytes: bytes | None = None
+            if (
+                target_existed
+                and req.overwrite
+                and dest_resolved.is_file()
+                and dest_resolved.stat().st_size <= MAX_PROJECT_JSON_BYTES
+            ):
+                backup_bytes = dest_resolved.read_bytes()
             saved_path, new_sha = store.write_apartment_atomic(
-                req.relative_path,
+                dest_rel,
                 apt,
                 create_only=True,
                 allow_overwrite=req.overwrite,
             )
+            try:
+                store.write_change_log(prepared_log)
+            except BaseException:
+                if not target_existed:
+                    saved_path.unlink(missing_ok=True)
+                elif backup_bytes is not None:
+                    try:
+                        _write_atomic(saved_path, backup_bytes, "Przywracanie pliku po błędzie zapisu historii.")
+                    except OSError:
+                        pass
+                raise
             rec.relative_path = store.to_relative_posix(saved_path)
             rec.resolved_path = saved_path
             rec.disk_sha256 = new_sha
+            rec.saved_revision = cur_rev
+            rec.saved_history_entry_ids = {e.entry_id for e in rec.edit_session.history}
             rec.edit_session.mark_saved()
             return SaveResponse(
                 session_id=rec.session_id,
                 relative_path=rec.relative_path,
                 sha256=new_sha,
-                revision=rec.edit_session.current_revision,
+                revision=cur_rev,
                 is_dirty=rec.edit_session.is_dirty,
                 external_change_detected=False,
             )
@@ -2051,6 +2198,20 @@ def create_app(
             get_session_or_404=_get_session_or_404,
             decode_base64_upload=_decode_base64_upload,
             sanitize_download_stem=_sanitize_download_stem,
+        )
+    )
+
+    # Differential inventory, state cloning, persistent history & snapshots (v0.7 – TASK 007C)
+    app.include_router(
+        create_diff_router(
+            store=store,
+            lock=lock,
+            get_session_or_404=_get_session_or_404,
+            ensure_session_capacity=_ensure_session_capacity,
+            register_session=_register_session,
+            build_session_response=_build_session_response,
+            sanitize_download_stem=_sanitize_download_stem,
+            model_blocked_error_cls=ModelValidationBlockedError,
         )
     )
 

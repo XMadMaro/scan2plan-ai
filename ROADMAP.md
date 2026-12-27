@@ -1,6 +1,6 @@
 # ROADMAP.md – Scan2Plan AI
 
-Aktualny etap: **v0.6 – Automatic Documentation** (`ZATWIERDZONY` — ukończono **006A–006D**; v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
+Aktualny etap: **v0.7 – Differential Inventory** (`ZATWIERDZONY` — ukończono **007A–007D**; v0.6 `ZATWIERDZONY`, v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
 
 ## v0.1 – Geometry Core `[UKOŃCZONY – REVIEW]`
 - Python 3.12, Pydantic v2, JSON, Shapely.
@@ -45,7 +45,11 @@ Aktualny etap: **v0.6 – Automatic Documentation** (`ZATWIERDZONY` — ukończo
 - **006C `[ZATWIERDZONY]`**: transakcyjny `ZIP` (`manifest.json` SHA-256, `testzip()`), wydzielony `docs_api.py` (`APIRouter`), wspólny helper w `workspace.py` (`dossiers/`, `photos/`), CLI `export-docs` / `export-package`; re-audyt `ZATWIERDZALNE`, `803 passed`.
 - **006D `[ZATWIERDZONY]`**: UI w `frontend/` (`ExportDialog` rozszerzony o `DOCX`/`XLSX`/`Foto PDF`/`ZIP` + `DossierDialog` „Dokumentacja i zdjęcia lokalu”); `38 Vitest`, `tsc`, `vite build`, re-audyt `ZATWIERDZALNE`, przeglądarka live `9/9 PASS`.
 
-## v0.7 – Differential Inventory
+## v0.7 – Differential Inventory `[ZATWIERDZONY]`
+- **007A `[ZATWIERDZONY]`**: `diff_engine.py` (2-stopniowe deterministyczne parowanie, geometria `demolished`/`added`/`retained`, ostrzeżenia konstrukcyjne, `DiffSceneDTO`), `change_history.py`, fixtures JSON, `Hypothesis`, re-audyt `ZATWIERDZALNE`.
+- **007B `[ZATWIERDZONY]`**: `diff_svg_export.py`, `diff_dxf_export.py`, `diff_pdf_export.py`, `diff_docs_export.py` (opcjonalne `[docs]`), rozszerzenie `package_export.py` o `export_diff_package()`, re-audyt `ZATWIERDZALNE`.
+- **007C `[ZATWIERDZONY]`**: `workspace.py` (`history/`, `snapshots/`, `clone_project_state()`), wydzielony `diff_api.py` (`APIRouter`), CLI (`clone-state`, `diff`), testy regresyjne + re-audyt `ZATWIERDZALNE`.
+- **007D `[ZATWIERDZONY]`**: frontend (`DiffViewportSvg.tsx`, `DiffPanel.tsx`, `CloneStateDialog.tsx`, trwała historia i snapshoty w `BottomDock`, responsywny `TopBar`); `43 Vitest`, `tsc`, `vite build`, `864 pytest`, przeglądarka live `1106×800`/`1440×900`, re-audyt `ZATWIERDZALNE`.
 - Porównanie stanów (`archival`, `observed`, `proposed`, `as_built`).
 - Rzut wyburzeń, rzut nowych elementów, raport różnic i historia zmian.
 

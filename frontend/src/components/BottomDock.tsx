@@ -1,10 +1,13 @@
 import {
   AlertCircle,
   AlertTriangle,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  GitBranch,
+  GitCompare,
   Info,
   Lock,
   ShieldAlert,
@@ -13,9 +16,12 @@ import * as React from "react";
 import { AssistantPanel } from "@/components/AssistantPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
 import {
+  CHANGE_EVENT_LABELS,
   SEVERITY_LABELS,
+  STATE_LABELS,
   operationTypeLabel,
   severityBadgeVariant,
 } from "@/lib/labels";
@@ -24,6 +30,7 @@ import type {
   EditImpactPreview,
   EvaluatedProposalBatch,
   HistoryEntry,
+  ProjectChangeLog,
   ProposalAssessment,
   SceneDTO,
   SelectedEntity,
@@ -48,6 +55,11 @@ interface BottomDockProps {
   preview: EditImpactPreview | null;
   history: HistoryEntry[];
   redoHistory: HistoryEntry[];
+  changeLog?: ProjectChangeLog | null;
+  changeLogPersisted?: boolean;
+  onCreateSnapshot?: (label: string, note: string | null) => Promise<boolean>;
+  onCompareSnapshot?: (snapshotId: string) => void;
+  onCompareParent?: (parentRelativePath: string) => void;
   busy: boolean;
   aiBatch: EvaluatedProposalBatch | null;
   dismissedProposalIds: string[];
@@ -129,6 +141,11 @@ export function BottomDock({
   preview,
   history,
   redoHistory,
+  changeLog = null,
+  changeLogPersisted = false,
+  onCreateSnapshot,
+  onCompareSnapshot,
+  onCompareParent,
   busy,
   aiBatch,
   dismissedProposalIds,
@@ -144,6 +161,13 @@ export function BottomDock({
   onApplyPreview,
 }: BottomDockProps) {
   const [expanded, setExpanded] = React.useState(false);
+  const [snapLabel, setSnapLabel] = React.useState("");
+  const [snapNote, setSnapNote] = React.useState("");
+  const [snapBusy, setSnapBusy] = React.useState(false);
+  React.useEffect(() => {
+    setSnapLabel("");
+    setSnapNote("");
+  }, [sessionId]);
   const issues = scene?.validation.issues ?? [];
   const missing = scene ? collectMissingMeasurements(scene) : [];
   const activeProposalCount = aiBatch
@@ -154,6 +178,9 @@ export function BottomDock({
     activeProposalCount > 0 || (aiBatch?.clarification_questions.length ?? 0) > 0
       ? activeProposalCount + (aiBatch?.clarification_questions.length ?? 0)
       : undefined;
+
+  const totalHistoryBadge =
+    history.length + (changeLog?.entries.length ?? 0) + (changeLog?.snapshots.length ?? 0);
 
   const tabs: TabItem<BottomTabId>[] = [
     {
@@ -177,7 +204,7 @@ export function BottomDock({
     {
       id: "history",
       label: "Historia",
-      badge: history.length + redoHistory.length > 0 ? history.length : undefined,
+      badge: totalHistoryBadge > 0 ? totalHistoryBadge : undefined,
     },
     {
       id: "assistant",
@@ -460,52 +487,209 @@ export function BottomDock({
         )}
 
         {activeTab === "history" && (
-          <div className="space-y-1">
-            {history.length === 0 && redoHistory.length === 0 ? (
-              <p className="text-slate-500 py-2">Brak operacji w historii sesji.</p>
-            ) : (
-              <>
-                {[...history].reverse().map((entry) => (
-                  <div
-                    key={entry.entry_id}
-                    className="flex items-start justify-between gap-2 rounded border border-slate-200 px-2.5 py-1.5"
+          <div className="space-y-3">
+            {changeLog?.lineage && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] text-sky-950">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <GitBranch className="h-3.5 w-3.5 shrink-0 text-sky-700" />
+                  <span className="truncate">
+                    Rodowód: utworzono z <strong>{changeLog.lineage.parent_relative_path}</strong>{" "}
+                    ({STATE_LABELS[changeLog.lineage.parent_state] ?? changeLog.lineage.parent_state}, r
+                    {changeLog.lineage.parent_revision})
+                    {changeLog.lineage.note ? ` — „${changeLog.lineage.note}”` : ""}
+                  </span>
+                </div>
+                {onCompareParent && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => onCompareParent(changeLog.lineage!.parent_relative_path)}
+                    className="h-6 px-2 text-[10px]"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <Clock className="h-3 w-3 text-slate-400" />
-                        <span className="font-mono text-[10px] font-semibold text-slate-600 tabular-nums">
-                          r{entry.revision}
-                        </span>
-                        <span className="text-[11px] font-semibold text-slate-900">
-                          {operationTypeLabel(entry.operation_type)}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 pl-4.5">{entry.summary_pl}</p>
-                    </div>
-                    <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
-                      {new Date(entry.timestamp_utc).toLocaleTimeString("pl-PL")}
-                    </span>
-                  </div>
-                ))}
-                {redoHistory.length > 0 && (
-                  <div className="pt-1">
-                    <div className="text-[10px] font-semibold uppercase text-slate-400 mb-1">
-                      Do ponowienia (Redo)
-                    </div>
-                    {redoHistory.map((entry) => (
+                    <GitCompare className="h-3 w-3" />
+                    Porównaj ze źródłem
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {sessionId && onCreateSnapshot && (
+              <div className="space-y-1.5 rounded border border-slate-200 bg-slate-50 p-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase text-slate-600 flex items-center gap-1">
+                    <Camera className="h-3 w-3" />
+                    Snapshoty projektu ({changeLog?.snapshots.length ?? 0})
+                  </span>
+                  <form
+                    className="flex flex-wrap items-center gap-1.5"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!snapLabel.trim() || busy || snapBusy) return;
+                      setSnapBusy(true);
+                      void onCreateSnapshot(snapLabel.trim(), snapNote.trim() || null)
+                        .then((ok) => {
+                          if (ok) {
+                            setSnapLabel("");
+                            setSnapNote("");
+                          }
+                        })
+                        .finally(() => setSnapBusy(false));
+                    }}
+                  >
+                    <Input
+                      aria-label="Etykieta snapshotu"
+                      data-testid="snapshot-label-input"
+                      value={snapLabel}
+                      onChange={(e) => setSnapLabel(e.target.value)}
+                      placeholder="Etykieta (np. Stan przed wyburzeniem)"
+                      className="h-6 w-52 text-[11px]"
+                    />
+                    <Input
+                      aria-label="Notatka snapshotu"
+                      value={snapNote}
+                      onChange={(e) => setSnapNote(e.target.value)}
+                      placeholder="Notatka (opcj.)"
+                      className="h-6 w-36 text-[11px]"
+                    />
+                    <Button
+                      variant="default"
+                      size="sm"
+                      type="submit"
+                      data-testid="create-snapshot-btn"
+                      disabled={!snapLabel.trim() || busy || snapBusy}
+                      className="h-6 px-2 text-[10px]"
+                    >
+                      Utwórz snapshot
+                    </Button>
+                  </form>
+                </div>
+
+                {changeLog && changeLog.snapshots.length > 0 && (
+                  <div className="space-y-1 pt-1">
+                    {[...changeLog.snapshots].reverse().map((snap) => (
                       <div
-                        key={`redo-${entry.entry_id}`}
-                        className="flex items-center justify-between rounded border border-dashed border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-500"
+                        key={snap.snapshot_id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-1 text-[11px]"
                       >
-                        <span>
-                          r{entry.revision} · {operationTypeLabel(entry.operation_type)} – {entry.summary_pl}
-                        </span>
+                        <div className="min-w-0">
+                          <span className="font-semibold text-slate-900">{snap.label}</span>{" "}
+                          <span className="font-mono text-[10px] text-slate-500">
+                            {snap.snapshot_id} · r{snap.revision} ·{" "}
+                            {STATE_LABELS[snap.state] ?? snap.state}
+                          </span>
+                          {snap.note && (
+                            <span className="ml-1.5 text-[10px] text-slate-600">— {snap.note}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[10px] text-slate-400 tabular-nums">
+                            {new Date(snap.created_at_utc).toLocaleString("pl-PL")}
+                          </span>
+                          {onCompareSnapshot && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              data-testid={`compare-snapshot-${snap.snapshot_id}`}
+                              disabled={busy}
+                              onClick={() => onCompareSnapshot(snap.snapshot_id)}
+                              className="h-6 px-2 text-[10px]"
+                            >
+                              <GitCompare className="h-3 w-3" />
+                              Porównaj z sesją
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
                 )}
-              </>
+              </div>
             )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase text-slate-500">
+                  Historia bieżącej sesji (Undo/Redo)
+                </div>
+                {history.length === 0 && redoHistory.length === 0 ? (
+                  <p className="text-slate-500 py-1">Brak operacji w historii sesji.</p>
+                ) : (
+                  <>
+                    {[...history].reverse().map((entry) => (
+                      <div
+                        key={entry.entry_id}
+                        className="flex items-start justify-between gap-2 rounded border border-slate-200 px-2.5 py-1.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <Clock className="h-3 w-3 text-slate-400" />
+                            <span className="font-mono text-[10px] font-semibold text-slate-600 tabular-nums">
+                              r{entry.revision}
+                            </span>
+                            <span className="text-[11px] font-semibold text-slate-900">
+                              {operationTypeLabel(entry.operation_type)}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 pl-4.5">{entry.summary_pl}</p>
+                        </div>
+                        <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                          {new Date(entry.timestamp_utc).toLocaleTimeString("pl-PL")}
+                        </span>
+                      </div>
+                    ))}
+                    {redoHistory.length > 0 && (
+                      <div className="pt-1">
+                        <div className="text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                          Do ponowienia (Redo)
+                        </div>
+                        {redoHistory.map((entry) => (
+                          <div
+                            key={`redo-${entry.entry_id}`}
+                            className="flex items-center justify-between rounded border border-dashed border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-500"
+                          >
+                            <span>
+                              r{entry.revision} · {operationTypeLabel(entry.operation_type)} – {entry.summary_pl}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase text-slate-500">
+                  Historia zapisów na dysku {changeLogPersisted ? "" : "(brak pliku dziennika)"}
+                </div>
+                {!changeLog || changeLog.entries.length === 0 ? (
+                  <p className="text-slate-500 py-1">Brak trwałych wpisów historii zapisu.</p>
+                ) : (
+                  [...changeLog.entries].reverse().map((entry) => (
+                    <div
+                      key={entry.entry_id}
+                      className="flex items-start justify-between gap-2 rounded border border-slate-200 bg-slate-50/70 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[10px] font-semibold text-slate-600 tabular-nums">
+                            r{entry.revision}
+                          </span>
+                          <Badge variant="neutral">
+                            {CHANGE_EVENT_LABELS[entry.event_kind] ?? entry.event_kind}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-slate-700 mt-0.5">{entry.summary_pl}</p>
+                      </div>
+                      <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                        {new Date(entry.timestamp_utc).toLocaleString("pl-PL")}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
         )}
       </div>

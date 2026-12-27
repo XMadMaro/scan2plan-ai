@@ -19,19 +19,38 @@ import posixpath
 import re
 import stat
 import tempfile
-from datetime import datetime, timezone
+import uuid
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from scan2plan.ai_proposals import FieldNoteTranscript
+from scan2plan.change_history import (
+    MAX_CHANGE_LOG_ENTRIES,
+    MAX_EVENT_IDS,
+    MAX_PROJECT_SNAPSHOTS,
+    ChangeEventKind,
+    ChangeHistoryError,
+    PersistentChangeEntry,
+    ProjectChangeLog,
+    ProjectLineage,
+    SnapshotRecord,
+    apartment_sha256,
+    append_change_entry,
+    append_snapshot_record,
+    clone_apartment_to_state,
+    create_empty_change_log,
+    sidecar_filename_for_path,
+    snapshot_dir_name_for_path,
+)
 from scan2plan.documentation import (
     ALLOWED_PHOTO_EXTENSIONS,
     MAX_PHOTO_UPLOAD_BYTES,
     DocumentationDossier,
     dossier_filename_for_path,
 )
-from scan2plan.models import Apartment
+from scan2plan.models import Apartment, ApartmentState
 from scan2plan.underlay_import import compute_file_sha256
 from scan2plan.validation import validate_apartment
 
@@ -40,13 +59,16 @@ MAX_UNDERLAY_UPLOAD_BYTES: int = 25 * 1024 * 1024  # 25 MB safety guard
 MAX_RECORDING_UPLOAD_BYTES: int = 50 * 1024 * 1024  # 50 MB safety guard for JSON base64 upload
 MAX_TRANSCRIPT_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
 MAX_DOSSIER_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
+MAX_CHANGE_LOG_JSON_BYTES: int = 10 * 1024 * 1024  # 10 MB safety guard
 ALLOWED_UNDERLAY_EXTENSIONS: frozenset[str] = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".dxf"})
 ALLOWED_RECORDING_EXTENSIONS: frozenset[str] = frozenset(
     {".m4a", ".mp3", ".wav", ".ogg", ".opus", ".flac", ".aac", ".amr", ".webm", ".mp4", ".mov", ".mkv", ".3gp"}
 )
 _SAFE_UNDERLAY_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _SAFE_TRANSCRIPT_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_SAFE_SNAPSHOT_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z")
 _IGNORED_DIR_NAMES = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"})
+_PROJECT_LIST_EXCLUDED_DIRS = frozenset({"history", "snapshots", "dossiers", "transcripts"})
 _EXTERNAL_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://|^(?:data|javascript|file):", re.IGNORECASE)
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
@@ -525,6 +547,8 @@ class WorkspaceStore:
             pruned: list[str] = []
             for dname in sorted(dirnames):
                 if dname in _IGNORED_DIR_NAMES or dname.startswith("."):
+                    continue
+                if current_dir == self._root and dname in _PROJECT_LIST_EXCLUDED_DIRS:
                     continue
                 sub = current_dir / dname
                 if sub.is_symlink():
@@ -1230,3 +1254,507 @@ class WorkspaceStore:
         except (WorkspaceError, OSError):
             return False
         return False
+
+    # -----------------------------------------------------------------------
+    # Persistent change history, snapshots & state cloning (v0.7 – TASK 007C)
+    # -----------------------------------------------------------------------
+
+    def _check_unresolved_sidecar_chain(self, *parts: str) -> None:
+        """Reject ANY symlink (including in-workspace) or non-directory file in a sidecar dir chain."""
+        cur = self._root
+        for part in parts:
+            cur = cur / part
+            try:
+                if cur.is_symlink():
+                    raise WorkspaceSecurityError(
+                        "SYMLINK_ESCAPE",
+                        f"Katalog pomocniczy '{'/'.join(parts)}' nie może zawierać linków symbolicznych.",
+                    )
+                if cur.exists() and not cur.is_dir():
+                    raise WorkspaceSecurityError(
+                        "INVALID_FILE_TYPE",
+                        f"Ścieżka '{'/'.join(parts)}' w przestrzeni roboczej jest zwykłym plikiem.",
+                    )
+            except WorkspaceError:
+                raise
+            except OSError as exc:
+                raise WorkspaceError(
+                    "INVALID_PATH",
+                    f"Nieprawidłowa ścieżka katalogu pomocniczego '{'/'.join(parts)}'.",
+                ) from exc
+
+    def _ensure_safe_sidecar_dir(self, *parts: str) -> Path:
+        self._check_unresolved_sidecar_chain(*parts)
+        dir_path = self._root.joinpath(*parts)
+        try:
+            dir_path.mkdir(parents=True, exist_ok=True)
+        except FileExistsError as exc:
+            raise WorkspaceSecurityError(
+                "INVALID_FILE_TYPE",
+                f"Ścieżka '{'/'.join(parts)}' w przestrzeni roboczej jest zwykłym plikiem.",
+            ) from exc
+        except OSError as exc:
+            raise WorkspaceError(
+                "IO_ERROR", f"Nie udało się utworzyć katalogu '{'/'.join(parts)}'."
+            ) from exc
+        self._check_unresolved_sidecar_chain(*parts)
+        _check_no_symlink_escape(self._root, dir_path)
+        return dir_path
+
+    def change_log_path(self, linked_relative_path: str) -> Path:
+        """Return symlink-safe path inside `workspace/history/` for a project file."""
+        try:
+            fname = sidecar_filename_for_path(linked_relative_path)
+        except ChangeHistoryError as exc:
+            raise WorkspaceSecurityError("INVALID_PATH", str(exc)) from exc
+        self._check_unresolved_sidecar_chain("history")
+        return self.resolve_workspace_path(
+            f"history/{fname}", require_json=True, forbid_final_symlink=True
+        )
+
+    def snapshot_path(self, linked_relative_path: str, snapshot_id: str) -> Path:
+        """Return symlink-safe path inside `workspace/snapshots/<project_key>/`."""
+        if not _SAFE_SNAPSHOT_ID_RE.fullmatch(snapshot_id):
+            raise WorkspaceError(
+                "INVALID_SNAPSHOT_ID",
+                f"Nieprawidłowy identyfikator snapshotu '{snapshot_id}'. "
+                "Dozwolone znaki: A-Z, a-z, 0-9, '_', '-' (1–80 znaków).",
+            )
+        try:
+            sdir = snapshot_dir_name_for_path(linked_relative_path)
+        except ChangeHistoryError as exc:
+            raise WorkspaceSecurityError("INVALID_PATH", str(exc)) from exc
+        self._check_unresolved_sidecar_chain("snapshots", sdir)
+        return self.resolve_workspace_path(
+            f"snapshots/{sdir}/{snapshot_id}.json", require_json=True, forbid_final_symlink=True
+        )
+
+    def read_change_log(self, linked_relative_path: str) -> ProjectChangeLog | None:
+        """Read sidecar ``ProjectChangeLog`` for one workspace project file, or None when absent."""
+        norm_expected = posixpath.normpath(linked_relative_path.strip().replace("\\", "/"))
+        target = self.change_log_path(linked_relative_path)
+        if not target.exists():
+            return None
+        try:
+            st = target.stat()
+            if not stat.S_ISREG(st.st_mode):
+                raise WorkspaceSecurityError(
+                    "INVALID_FILE_TYPE", "Plik dziennika zmian nie jest zwykłym plikiem JSON."
+                )
+            if st.st_size == 0:
+                return None
+            if st.st_size > MAX_CHANGE_LOG_JSON_BYTES:
+                raise WorkspaceSecurityError("FILE_TOO_LARGE", "Plik dziennika zmian jest zbyt duży.")
+            log = ProjectChangeLog.model_validate_json(target.read_bytes())
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise WorkspaceError("IO_ERROR", "Nie udało się odczytać pliku dziennika zmian.") from exc
+        except ValidationError as exc:
+            raise WorkspaceError(
+                "INVALID_CHANGE_LOG_JSON",
+                "Zapisany plik dziennika zmian jest uszkodzony lub niezgodny ze schematem.",
+            ) from exc
+        norm_actual = posixpath.normpath(log.linked_relative_path.strip().replace("\\", "/"))
+        if norm_actual != norm_expected:
+            raise WorkspaceError(
+                "INVALID_CHANGE_LOG_JSON",
+                "Zapisany plik dziennika zmian odwołuje się do innej ścieżki projektu.",
+            )
+        return log
+
+    def write_change_log(self, log: ProjectChangeLog) -> Path:
+        """Atomically persist a ``ProjectChangeLog`` inside `workspace/history/` (size-bounded)."""
+        payload = (log.model_dump_json(indent=2) + "\n").encode("utf-8")
+        if len(payload) > MAX_CHANGE_LOG_JSON_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Plik dziennika zmian przekracza maksymalny limit rozmiaru ({MAX_CHANGE_LOG_JSON_BYTES} B).",
+            )
+        target = self.change_log_path(log.linked_relative_path)
+        self._ensure_safe_sidecar_dir("history")
+        _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+        _write_atomic(target, payload, "Nie udało się zapisać pliku dziennika zmian.")
+        return target
+
+    def prepare_change_event(
+        self,
+        apartment: Apartment,
+        linked_relative_path: str,
+        *,
+        event_kind: ChangeEventKind,
+        revision: int,
+        summary_pl: str,
+        operation_types: tuple[str, ...] = (),
+        affected_element_ids: tuple[str, ...] = (),
+        lineage: ProjectLineage | None = None,
+        author_label: str | None = None,
+        max_entries: int = MAX_CHANGE_LOG_ENTRIES,
+    ) -> ProjectChangeLog:
+        """Validate sidecar dir, existing JSON, `project_id`, and payload size BEFORE mutating disk."""
+        norm_rel = self.to_relative_posix(
+            self.resolve_workspace_path(linked_relative_path, require_json=True, forbid_final_symlink=False)
+        )
+        # Validate history dir chain + existing sidecar JSON + project_id match.
+        existing = self.read_change_log(norm_rel)
+        if existing is not None and existing.project_id != apartment.project_id:
+            raise WorkspaceConflictError(
+                "PROJECT_ID_MISMATCH",
+                "Identyfikator projektu w dzienniku zmian nie zgadza się z zapisywanym modelem.",
+            )
+        now_utc = datetime.now(UTC).isoformat()
+        if existing is None:
+            log = create_empty_change_log(apartment, norm_rel, lineage=lineage, updated_at_utc=now_utc)
+        else:
+            updates: dict[str, object] = {"state": apartment.state}
+            if lineage is not None:
+                updates["lineage"] = lineage
+            log = ProjectChangeLog.model_validate({**existing.model_dump(mode="python"), **updates})
+
+        clean_summary = " ".join(summary_pl.replace("\r", " ").replace("\n", " ").split())[:1000]
+        if not clean_summary:
+            clean_summary = f"Zdarzenie: {event_kind}"
+        entry = PersistentChangeEntry(
+            entry_id=f"chg_{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}_{uuid.uuid4().hex[:8]}",
+            timestamp_utc=now_utc,
+            event_kind=event_kind,
+            revision=revision,
+            sha256=apartment_sha256(apartment),
+            summary_pl=clean_summary,
+            operation_types=tuple(operation_types[:MAX_EVENT_IDS]),
+            affected_element_ids=tuple(affected_element_ids[:MAX_EVENT_IDS]),
+            author_label=author_label,
+        )
+        updated = append_change_entry(log, entry, max_entries=max_entries)
+        encoded_size = len((updated.model_dump_json(indent=2) + "\n").encode("utf-8"))
+        if encoded_size > MAX_CHANGE_LOG_JSON_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Plik dziennika zmian przekracza maksymalny limit rozmiaru ({MAX_CHANGE_LOG_JSON_BYTES} B).",
+            )
+        return updated
+
+    def record_change_event(
+        self,
+        apartment: Apartment,
+        linked_relative_path: str,
+        *,
+        event_kind: ChangeEventKind,
+        revision: int,
+        summary_pl: str,
+        operation_types: tuple[str, ...] = (),
+        affected_element_ids: tuple[str, ...] = (),
+        lineage: ProjectLineage | None = None,
+        author_label: str | None = None,
+        max_entries: int = MAX_CHANGE_LOG_ENTRIES,
+    ) -> ProjectChangeLog:
+        """Append one audit entry to a project's sidecar ``ProjectChangeLog`` atomically."""
+        updated = self.prepare_change_event(
+            apartment,
+            linked_relative_path,
+            event_kind=event_kind,
+            revision=revision,
+            summary_pl=summary_pl,
+            operation_types=operation_types,
+            affected_element_ids=affected_element_ids,
+            lineage=lineage,
+            author_label=author_label,
+            max_entries=max_entries,
+        )
+        self.write_change_log(updated)
+        return updated
+
+    def create_snapshot(
+        self,
+        apartment: Apartment,
+        linked_relative_path: str,
+        *,
+        revision: int,
+        label: str,
+        note: str | None = None,
+        snapshot_id: str | None = None,
+        max_snapshots: int = MAX_PROJECT_SNAPSHOTS,
+    ) -> tuple[SnapshotRecord, ProjectChangeLog]:
+        """Atomically persist an immutable ``Apartment`` snapshot and register it in ``ProjectChangeLog``."""
+        norm_rel = self.to_relative_posix(
+            self.resolve_workspace_path(linked_relative_path, require_json=True, forbid_final_symlink=False)
+        )
+        self.change_log_path(norm_rel)
+        existing = self.read_change_log(norm_rel)
+        if existing is not None and len(existing.snapshots) >= max_snapshots:
+            raise WorkspaceConflictError(
+                "MAX_SNAPSHOTS_REACHED",
+                f"Osiągnięto maksymalny limit snapshotów ({max_snapshots}) dla pliku '{norm_rel}'.",
+            )
+        if existing is not None and existing.project_id != apartment.project_id:
+            raise WorkspaceConflictError(
+                "PROJECT_ID_MISMATCH",
+                "Identyfikator projektu w dzienniku zmian nie zgadza się z otwartą sesją.",
+            )
+
+        now_dt = datetime.now(UTC)
+        now_utc = now_dt.isoformat()
+        sid = (
+            f"snap_{now_dt.strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
+            if snapshot_id is None
+            else snapshot_id
+        )
+        sdir = snapshot_dir_name_for_path(norm_rel)
+        snap_target = self.snapshot_path(norm_rel, sid)
+        if existing is not None and any(s.snapshot_id == sid for s in existing.snapshots):
+            raise WorkspaceConflictError(
+                "SNAPSHOT_ALREADY_EXISTS", f"Snapshot o identyfikatorze '{sid}' już istnieje."
+            )
+        if snap_target.exists():
+            raise WorkspaceConflictError(
+                "SNAPSHOT_ALREADY_EXISTS", f"Plik snapshotu '{sid}.json' już istnieje na dysku."
+            )
+
+        # Pre-validate metadata & log size BEFORE creating any directory or file on disk.
+        snap_rel = f"snapshots/{sdir}/{sid}.json"
+        canonical_sha = apartment_sha256(apartment)
+        est_size = len((apartment.model_dump_json(indent=2) + "\n").encode("utf-8"))
+        preview_record = SnapshotRecord(
+            snapshot_id=sid,
+            label=label,
+            note=note,
+            state=apartment.state,
+            revision=revision,
+            sha256=canonical_sha,
+            relative_path=snap_rel,
+            created_at_utc=now_utc,
+            size_bytes=est_size,
+        )
+        preview_log = existing or create_empty_change_log(apartment, norm_rel, updated_at_utc=now_utc)
+        preview_log = append_snapshot_record(preview_log, preview_record, max_snapshots=max_snapshots)
+        preview_entry = PersistentChangeEntry(
+            entry_id=f"chg_{now_dt.strftime('%Y%m%dT%H%M%S')}_{uuid.uuid4().hex[:8]}",
+            timestamp_utc=now_utc,
+            event_kind="snapshot_created",
+            revision=revision,
+            sha256=canonical_sha,
+            summary_pl=f"Utworzono snapshot '{preview_record.label}' ({sid}, r{revision})."[:1000],
+        )
+        preview_log = append_change_entry(preview_log, preview_entry)
+        if len((preview_log.model_dump_json(indent=2) + "\n").encode("utf-8")) > MAX_CHANGE_LOG_JSON_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Plik dziennika zmian przekracza maksymalny limit rozmiaru ({MAX_CHANGE_LOG_JSON_BYTES} B).",
+            )
+
+        self._ensure_safe_sidecar_dir("snapshots", sdir)
+        saved_path, _ = self.write_apartment_atomic(
+            snap_rel,
+            apartment,
+            create_only=True,
+            allow_overwrite=False,
+        )
+        try:
+            st = saved_path.stat()
+            record = SnapshotRecord.model_validate({**preview_record.model_dump(), "size_bytes": st.st_size})
+            log = existing or create_empty_change_log(apartment, norm_rel, updated_at_utc=now_utc)
+            log = append_snapshot_record(log, record, max_snapshots=max_snapshots)
+            log = append_change_entry(log, preview_entry)
+            self.write_change_log(log)
+        except BaseException:
+            saved_path.unlink(missing_ok=True)
+            raise
+        return record, log
+
+    def read_snapshot(
+        self,
+        linked_relative_path: str,
+        snapshot_id: str,
+        *,
+        expected_project_id: str | None = None,
+    ) -> tuple[Path, Apartment, SnapshotRecord]:
+        """Load and SHA-256 verify one immutable snapshot belonging to ``linked_relative_path``."""
+        if not _SAFE_SNAPSHOT_ID_RE.fullmatch(snapshot_id):
+            raise WorkspaceError(
+                "INVALID_SNAPSHOT_ID", f"Nieprawidłowy identyfikator snapshotu '{snapshot_id}'."
+            )
+        norm_rel = self.to_relative_posix(
+            self.resolve_workspace_path(linked_relative_path, require_json=True, forbid_final_symlink=False)
+        )
+        log = self.read_change_log(norm_rel)
+        if log is None:
+            raise WorkspaceNotFoundError(
+                f"Brak dziennika zmian i snapshotów dla pliku '{norm_rel}'."
+            )
+        if expected_project_id is not None and log.project_id != expected_project_id:
+            raise WorkspaceConflictError(
+                "PROJECT_ID_MISMATCH",
+                "Dziennik zmian snapshotu dotyczy innego identyfikatora projektu niż otwarta sesja.",
+            )
+        record = next((s for s in log.snapshots if s.snapshot_id == snapshot_id), None)
+        if record is None:
+            raise WorkspaceNotFoundError(
+                f"Nie znaleziono snapshotu '{snapshot_id}' dla pliku '{norm_rel}'."
+            )
+        sdir = snapshot_dir_name_for_path(norm_rel)
+        self._check_unresolved_sidecar_chain("snapshots", sdir)
+        expected_rel = f"snapshots/{sdir}/{snapshot_id}.json"
+        if posixpath.normpath(record.relative_path.replace("\\", "/")) != expected_rel:
+            raise WorkspaceSecurityError(
+                "PATH_TRAVERSAL", "Ścieżka snapshotu nie pasuje do oczekiwanego katalogu projektu."
+            )
+        resolved = self.resolve_workspace_path(
+            expected_rel, require_json=True, must_exist=True, forbid_final_symlink=True
+        )
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(resolved, flags)
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    raise WorkspaceSecurityError(
+                        "INVALID_FILE_TYPE", "Plik snapshotu nie jest zwykłym plikiem JSON."
+                    )
+                if st.st_size > MAX_PROJECT_JSON_BYTES:
+                    raise WorkspaceSecurityError(
+                        "FILE_TOO_LARGE", "Plik snapshotu przekracza limit rozmiaru."
+                    )
+                with os.fdopen(fd, "rb") as fh:
+                    fd = -1
+                    raw_bytes = fh.read(MAX_PROJECT_JSON_BYTES + 1)
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+            if len(raw_bytes) > MAX_PROJECT_JSON_BYTES:
+                raise WorkspaceSecurityError(
+                    "FILE_TOO_LARGE", "Plik snapshotu przekracza limit rozmiaru."
+                )
+            apt = Apartment.model_validate_json(raw_bytes)
+        except WorkspaceError:
+            raise
+        except OSError as exc:
+            raise WorkspaceSecurityError(
+                "SYMLINK_ESCAPE", "Nie udało się bezpiecznie odczytać pliku snapshotu."
+            ) from exc
+        except ValidationError as exc:
+            raise WorkspaceError(
+                "INVALID_SNAPSHOT_JSON", "Zapisany plik snapshotu jest uszkodzony."
+            ) from exc
+        if apt.project_id != log.project_id:
+            raise WorkspaceConflictError(
+                "PROJECT_ID_MISMATCH",
+                "Identyfikator projektu wewnątrz snapshotu nie zgadza się z dziennikiem zmian.",
+            )
+        if apartment_sha256(apt) != record.sha256:
+            raise WorkspaceSecurityError(
+                "SNAPSHOT_INTEGRITY_ERROR",
+                f"Snapshot '{snapshot_id}' został zmodyfikowany poza aplikacją (niezgodny skrót SHA-256).",
+            )
+        return resolved, apt, record
+
+    def clone_project_state(
+        self,
+        source_relative_path: str,
+        target_relative_path: str,
+        target_state: ApartmentState,
+        *,
+        source_apartment: Apartment | None = None,
+        source_revision: int = 0,
+        new_name: str | None = None,
+        note: str | None = None,
+        overwrite: bool = False,
+    ) -> tuple[Path, Apartment, str, ProjectChangeLog]:
+        """Clone a project file to a new lifecycle state file with sidecar ``ProjectLineage``."""
+        src_resolved = self.resolve_workspace_path(
+            source_relative_path, require_json=True, must_exist=False
+        )
+        src_norm = self.to_relative_posix(src_resolved)
+        tgt_resolved = self.resolve_workspace_path(
+            target_relative_path, require_json=True, must_exist=False, forbid_final_symlink=True
+        )
+        tgt_norm = self.to_relative_posix(tgt_resolved)
+        if src_norm == tgt_norm:
+            raise WorkspaceConflictError(
+                "CLONE_SELF_FORBIDDEN",
+                "Nie można sklonować projektu na tę samą ścieżkę docelową.",
+            )
+        if tgt_norm.split("/", 1)[0] in _PROJECT_LIST_EXCLUDED_DIRS:
+            raise WorkspaceSecurityError(
+                "RESERVED_DIRECTORY",
+                f"Nie można zapisać projektu w zastrzeżonym katalogu pomocniczym '{tgt_norm.split('/', 1)[0]}'.",
+            )
+
+        # Pre-check sidecar log path chain BEFORE touching disk.
+        self.change_log_path(tgt_norm)
+
+        if source_apartment is None:
+            _, src_apt, _ = self.read_apartment(src_norm)
+        else:
+            src_apt = source_apartment
+
+        report = validate_apartment(src_apt)
+        if not report.is_valid:
+            raise WorkspaceError(
+                "MODEL_INVALID",
+                f"Klonowanie stanu zablokowane: model źródłowy zawiera błędy walidacji ({report.error_count}).",
+            )
+
+        # Pre-build & validate cloned model, lineage, entry, and change_log BEFORE touching disk!
+        cloned = clone_apartment_to_state(src_apt, target_state, new_name=new_name)
+        now_dt = datetime.now(UTC)
+        now_utc = now_dt.isoformat()
+        lineage = ProjectLineage(
+            parent_relative_path=src_norm,
+            parent_state=src_apt.state,
+            parent_sha256=apartment_sha256(src_apt),
+            parent_revision=source_revision,
+            cloned_at_utc=now_utc,
+            note=note,
+        )
+        existing_dest_log = self.read_change_log(tgt_norm) if overwrite else None
+        if existing_dest_log is not None and existing_dest_log.project_id == cloned.project_id:
+            log = ProjectChangeLog.model_validate(
+                {**existing_dest_log.model_dump(mode="python"), "state": cloned.state, "lineage": lineage}
+            )
+        else:
+            log = create_empty_change_log(cloned, tgt_norm, lineage=lineage, updated_at_utc=now_utc)
+        entry = PersistentChangeEntry(
+            entry_id=f"chg_{now_dt.strftime('%Y%m%dT%H%M%S')}_{uuid.uuid4().hex[:8]}",
+            timestamp_utc=now_utc,
+            event_kind="cloned_from",
+            revision=0,
+            sha256=apartment_sha256(cloned),
+            summary_pl=(
+                f"Sklonowano ze stanu '{src_apt.state.value}' ({src_norm}, r{source_revision}) "
+                f"do stanu '{target_state.value}'."
+            )[:1000],
+        )
+        log = append_change_entry(log, entry)
+        if len((log.model_dump_json(indent=2) + "\n").encode("utf-8")) > MAX_CHANGE_LOG_JSON_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Plik dziennika zmian przekracza maksymalny limit rozmiaru ({MAX_CHANGE_LOG_JSON_BYTES} B).",
+            )
+
+        backup_bytes: bytes | None = None
+        target_existed = tgt_resolved.exists()
+        if target_existed and overwrite and tgt_resolved.is_file():
+            try:
+                if tgt_resolved.stat().st_size <= MAX_PROJECT_JSON_BYTES:
+                    backup_bytes = tgt_resolved.read_bytes()
+            except OSError:
+                backup_bytes = None
+
+        saved_path, disk_sha = self.write_apartment_atomic(
+            tgt_norm,
+            cloned,
+            create_only=True,
+            allow_overwrite=overwrite,
+        )
+        try:
+            self.write_change_log(log)
+        except BaseException:
+            if not target_existed:
+                saved_path.unlink(missing_ok=True)
+            elif backup_bytes is not None:
+                try:
+                    _write_atomic(saved_path, backup_bytes, "Przywracanie poprzedniego pliku po błędzie.")
+                except OSError:
+                    pass
+            raise
+        return saved_path, cloned, disk_sha, log

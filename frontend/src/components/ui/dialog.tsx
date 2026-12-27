@@ -10,6 +10,7 @@ interface DialogProps {
   disableDismiss?: boolean;
   children: React.ReactNode;
   className?: string;
+  bodyClassName?: string;
 }
 
 export function Dialog({
@@ -20,6 +21,7 @@ export function Dialog({
   disableDismiss = false,
   children,
   className,
+  bodyClassName,
 }: DialogProps) {
   React.useEffect(() => {
     if (!open || disableDismiss) return;
@@ -66,7 +68,7 @@ export function Dialog({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="p-4">{children}</div>
+        <div className={cn("p-4", bodyClassName)}>{children}</div>
       </div>
     </div>
   );

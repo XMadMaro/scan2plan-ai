@@ -1,8 +1,8 @@
-# Scan2Plan AI – v0.6 Automatic Documentation (baza: v0.4.0 Interactive Editor + v0.5 Audio and AI)
+# Scan2Plan AI – v0.7 Differential Inventory (baza: v0.4.0 Interactive Editor + v0.5 Audio and AI + v0.6 Automatic Documentation)
 
-Lokalny (local-first), deterministyczny silnik geometryczny, silnik edycji, generator dokumentacji roboczej (`DOCX`, `XLSX`, foto `PDF`, `ZIP`), lokalny serwer FastAPI oraz interaktywny edytor SVG (React + TypeScript) platformy inwentaryzacji mieszkań **Scan2Plan AI**.
+Lokalny (local-first), deterministyczny silnik geometryczny, silnik edycji, inwentaryzacja różnicowa (`archival`/`observed`/`proposed`/`as_built`), generator dokumentacji roboczej (`DOCX`, `XLSX`, foto `PDF`, `ZIP`), lokalny serwer FastAPI oraz interaktywny edytor SVG (React + TypeScript) platformy inwentaryzacji mieszkań **Scan2Plan AI**.
 
-Przepływ (v0.1–v0.6: **004A–004D** + **005A–005D** + **006A–006D**):
+Przepływ (v0.1–v0.7: **004A–004D** + **005A–005D** + **006A–006D** + **007A–007D**):
 
 ```text
 archiwalny rzut (PDF / JPG / PNG / DXF) -> import-underlay -> calibrate (2 pkt + cross-check) -> vectorize
@@ -32,7 +32,7 @@ pip install -e ".[web,docs,dev]"
 
 *(Grupa `[docs]` — `python-docx`, `openpyxl` — jest opcjonalna; rdzeń, edytor SVG, foto PDF i testy spoza `[docs]` działają bez niej.)*
 
-Uruchomienie pełnego zestawu testów backendu (**803 testy**: regresja v0.1–v0.4 + propozycje AI 005A + nagrania i Gemini 005B + API 005C + dokumentacja v0.6 006A–006C + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`):
+Uruchomienie pełnego zestawu testów backendu (**864 testy**: regresja v0.1–v0.4 + propozycje AI 005A + nagrania i Gemini 005B + API 005C + dokumentacja v0.6 006A–006C + inwentaryzacja różnicowa v0.7 007A–007C + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`):
 
 ```bash
 pytest -v
@@ -141,8 +141,20 @@ python -m scan2plan export-package examples/apartment_multi_room.json --output o
 
 Wszystkie dokumenty noszą klauzulę `DOKUMENTACJA ROBOCZA – DO WERYFIKACJI`, brakujące wymiary oznaczają jako `brak danych` (nigdy `0`), opisują powierzchnię podłogi jako geometryczną (bez norm `PN-ISO 9836` / `PN-70/B-02365`) i nie generują fałszywych podpisów, pieczątek ani numerów uprawnień.
 
-## Ograniczenia (stan po v0.6)
-- Etapy **v0.4 (`0.4.0`, `004A–004D`)**, **v0.5 (`005A–005D`)** i **v0.6 (`006A–006D`)** są ukończone i zatwierdzone. Kreator nie dodaje ścian fizycznych ani otworów (robi się to w edytorze po utworzeniu projektu). Format `HEIC`/`HEIF` nie jest obsługiwany w `v0.6` (konwertuj do JPG/PNG/WEBP).
+## Inwentaryzacja różnicowa i historia zmian (etap v0.7 `ZATWIERDZONY`)
+
+Model `Apartment` (`1.0–1.2`) pozostaje niezmieniony — rodowód (`lineage`), trwały dziennik zmian i niemutowalne snapshoty zapisywane są w katalogu roboczym `--workspace` w sidecarach `history/<slug>_<hash8>.json` oraz `snapshots/<slug>_<hash8>/<snapshot_id>.json` (z ochroną przed symlinkami i weryfikacją SHA-256). W edytorze przyciski **„Nowy stan”** i **„Porównaj”** oraz zakładka **„Historia”** w dolnym panelu pozwalają tworzyć warianty (`archival`/`observed`/`proposed`/`as_built` z zachowaniem `project_id` i blokad `APPROVED`), zapisywać snapshoty i porównywać stany (widoki: wyburzenia, nowe elementy, łączny; eksport `JSON`/`SVG`/`DXF`/`PDF`/`raport PDF`/opcjonalne `[docs]` `XLSX`/`DOCX`/transakcyjny `ZIP`).
+
+```bash
+# Sklonowanie modelu do nowego stanu (opcjonalnie z --workspace dla zapisu lineage w history/)
+python -m scan2plan clone-state obs.json --state proposed --output prop.json --workspace ~/mieszkanie --note "Wariant A"
+
+# Porównanie dwóch stanów i eksport wszystkich formatów (dodaj --no-docs bez grupy .[docs])
+python -m scan2plan diff baseline.json target.json --output output/diff --format all --scale 1:50 --paper A4
+```
+
+## Ograniczenia (stan po v0.7)
+- Etapy **v0.4 (`0.4.0`, `004A–004D`)**, **v0.5 (`005A–005D`)**, **v0.6 (`006A–006D`)** i **v0.7 (`007A–007D`)** są ukończone i zatwierdzone. Kreator nie dodaje ścian fizycznych ani otworów (robi się to w edytorze po utworzeniu projektu). Format `HEIC`/`HEIF` nie jest obsługiwany (konwertuj do JPG/PNG/WEBP).
 - Elementy odrysowane z podkładu mają zawsze stan `archival` i status `unverified`; kreator nie nadaje statusu `approved`.
 - Serwer jest przeznaczony wyłącznie do pracy lokalnej (`127.0.0.1` / `localhost` / `::1`) — bez warstwy autoryzacji nie należy wystawiać go bezpośrednio na publiczny internet.
 - Rasteryzacja wektorowych plików PDF wymaga narzędzia systemowego `pdftoppm` (`poppler-utils`); na Windows bez `pdftoppm` obsługiwany jest fallback dla PDF z osadzonym rastrem lub import PNG/JPG.

@@ -1199,3 +1199,398 @@ export interface ExportDocsRequest {
   include_photo_pdf?: boolean;
   include_underlay_in_svg?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// v0.7 – Differential Inventory, Persistent History & Snapshots (TASK 007D)
+// ---------------------------------------------------------------------------
+
+export type DiffMode = "id_and_geometry" | "id_only";
+export type DiffViewMode = "demolition" | "new_elements" | "combined";
+export type MatchMethod = "id" | "geometry" | "none";
+export type ChangeKind = "unchanged" | "modified" | "added" | "removed";
+export type OpeningChangeKind =
+  | "unchanged"
+  | "modified"
+  | "added"
+  | "removed"
+  | "bricked_up"
+  | "pierced";
+export type StructuralWarningSeverity = "WARNING" | "CRITICAL";
+export type DiffHatchPattern = "none" | "diagonal_demo" | "cross_new" | "dashed_mod";
+export type DiffExportFormat =
+  | "json"
+  | "svg"
+  | "dxf"
+  | "pdf"
+  | "report_pdf"
+  | "xlsx"
+  | "docx"
+  | "zip";
+export type ChangeEventKind =
+  | "saved"
+  | "saved_as"
+  | "cloned_from"
+  | "snapshot_created"
+  | "restored_notice";
+
+export interface DiffOptions {
+  mode?: DiffMode;
+  tolerance_m?: number;
+  room_iou_threshold?: number;
+  wall_angle_tolerance_deg?: number;
+  wall_angle_change_tol_deg?: number;
+  wall_axis_distance_tol_m?: number;
+  wall_min_overlap_ratio?: number;
+  opening_overlap_ratio?: number;
+  opening_distance_tol_m?: number;
+  coordinate_frame_shift_warn_m?: number;
+}
+
+export interface PolygonShape2D {
+  exterior: Point2D[];
+  holes: Point2D[][];
+}
+
+export interface ScenePolygonShape {
+  exterior: ScenePoint[];
+  holes: ScenePoint[][];
+}
+
+export interface MetricDelta {
+  baseline: number | null;
+  target: number | null;
+  delta: number | null;
+  delta_pct: number | null;
+}
+
+export interface WallGeometryDiff {
+  retained_polygons_m: PolygonShape2D[];
+  demolished_polygons_m: PolygonShape2D[];
+  added_polygons_m: PolygonShape2D[];
+  retained_area_m2: number | null;
+  demolished_area_m2: number | null;
+  added_area_m2: number | null;
+  demolished_length_m: number;
+  added_length_m: number;
+}
+
+export interface RoomDiff {
+  diff_id: string;
+  change_kind: ChangeKind;
+  matched_by: MatchMethod;
+  baseline_id: string | null;
+  target_id: string | null;
+  baseline_name: string | null;
+  target_name: string | null;
+  iou: number | null;
+  baseline_polygon_m: PolygonShape2D | null;
+  target_polygon_m: PolygonShape2D | null;
+  label_point_m: Point2D | null;
+  baseline_label_point_m: Point2D | null;
+  target_label_point_m: Point2D | null;
+  area_m2: MetricDelta;
+  perimeter_m: MetricDelta;
+  height_m: MetricDelta;
+  volume_m3: MetricDelta;
+  gross_wall_surface_m2: MetricDelta;
+  openings_area_m2: MetricDelta;
+  net_wall_surface_m2: MetricDelta;
+  baseline_height_source: MeasurementSource | null;
+  target_height_source: MeasurementSource | null;
+  baseline_height_status: VerificationStatus | null;
+  target_height_status: VerificationStatus | null;
+  changed_fields: string[];
+}
+
+export interface WallDiff {
+  diff_id: string;
+  change_kind: ChangeKind;
+  matched_by: MatchMethod;
+  baseline_id: string | null;
+  target_id: string | null;
+  baseline_structural_type: StructuralType | null;
+  target_structural_type: StructuralType | null;
+  baseline_status: VerificationStatus | null;
+  target_status: VerificationStatus | null;
+  baseline_source: MeasurementSource | null;
+  target_source: MeasurementSource | null;
+  baseline_axis_start_m: Point2D | null;
+  baseline_axis_end_m: Point2D | null;
+  target_axis_start_m: Point2D | null;
+  target_axis_end_m: Point2D | null;
+  length_m: MetricDelta;
+  thickness_m: MetricDelta;
+  measured_gap_m: MetricDelta;
+  footprint_area_m2: MetricDelta;
+  geometry_diff: WallGeometryDiff;
+  changed_fields: string[];
+  structural_warning_codes: string[];
+}
+
+export interface OpeningDiff {
+  diff_id: string;
+  change_kind: OpeningChangeKind;
+  matched_by: MatchMethod;
+  baseline_id: string | null;
+  target_id: string | null;
+  baseline_opening_type: OpeningType | null;
+  target_opening_type: OpeningType | null;
+  baseline_wall_id: string | null;
+  target_wall_id: string | null;
+  baseline_segment_id: string | null;
+  target_segment_id: string | null;
+  baseline_start_m: Point2D | null;
+  baseline_end_m: Point2D | null;
+  target_start_m: Point2D | null;
+  target_end_m: Point2D | null;
+  baseline_swing_direction: SwingDirection | null;
+  target_swing_direction: SwingDirection | null;
+  baseline_status: VerificationStatus | null;
+  target_status: VerificationStatus | null;
+  baseline_source: MeasurementSource | null;
+  target_source: MeasurementSource | null;
+  width_m: MetricDelta;
+  height_m: MetricDelta;
+  sill_height_m: MetricDelta;
+  area_m2: MetricDelta;
+  changed_fields: string[];
+  structural_warning_codes: string[];
+}
+
+export interface StructuralWarning {
+  code: string;
+  severity: StructuralWarningSeverity;
+  element_kind: "wall" | "opening";
+  element_id: string;
+  structural_type: StructuralType;
+  message_pl: string;
+}
+
+export interface DiffSummary {
+  rooms_unchanged: number;
+  rooms_modified: number;
+  rooms_added: number;
+  rooms_removed: number;
+  walls_unchanged: number;
+  walls_modified: number;
+  walls_added: number;
+  walls_removed: number;
+  openings_unchanged: number;
+  openings_modified: number;
+  openings_added: number;
+  openings_removed: number;
+  openings_bricked_up: number;
+  openings_pierced: number;
+  geometry_matched_count: number;
+  total_floor_area_m2: MetricDelta;
+  total_volume_m3: MetricDelta;
+  total_gross_wall_surface_m2: MetricDelta;
+  total_openings_area_m2: MetricDelta;
+  total_net_wall_surface_m2: MetricDelta;
+  total_demolished_wall_area_m2: number | null;
+  total_added_wall_area_m2: number | null;
+  total_demolished_wall_length_m: number;
+  total_added_wall_length_m: number;
+  structural_warning_count: number;
+  critical_warning_count: number;
+}
+
+export interface ApartmentDiff {
+  schema_version: "1.0";
+  baseline_project_id: string;
+  target_project_id: string;
+  baseline_name: string;
+  target_name: string;
+  baseline_state: ApartmentState;
+  target_state: ApartmentState;
+  baseline_label: string | null;
+  target_label: string | null;
+  baseline_path: string | null;
+  target_path: string | null;
+  options: DiffOptions;
+  draft_notice: string;
+  coordinate_frame_warning: string | null;
+  same_project_id: boolean;
+  summary: DiffSummary;
+  rooms: RoomDiff[];
+  walls: WallDiff[];
+  openings: OpeningDiff[];
+  structural_warnings: StructuralWarning[];
+  baseline_metrics: ApartmentMetrics;
+  target_metrics: ApartmentMetrics;
+}
+
+export interface DiffLegendItem {
+  kind_key: string;
+  label_pl: string;
+  stroke_hex: string;
+  fill_hex: string;
+  stroke_dasharray: string | null;
+  hatch_pattern: DiffHatchPattern;
+}
+
+export interface DiffSceneRoom {
+  diff_id: string;
+  element_id: string;
+  name: string;
+  change_kind: ChangeKind;
+  matched_by: MatchMethod;
+  polygon_svg: ScenePolygonShape;
+  label_point_svg: ScenePoint | null;
+  label_pl: string;
+}
+
+export interface DiffSceneWall {
+  diff_id: string;
+  element_id: string;
+  change_kind: ChangeKind;
+  layer_kind: "existing" | "demolished" | "added";
+  matched_by: MatchMethod;
+  structural_type: StructuralType;
+  polygon_svg: ScenePolygonShape | null;
+  axis_start_svg: ScenePoint | null;
+  axis_end_svg: ScenePoint | null;
+  hatch_pattern: DiffHatchPattern;
+  has_warning: boolean;
+}
+
+export interface DiffSceneOpening {
+  diff_id: string;
+  element_id: string;
+  change_kind: OpeningChangeKind;
+  matched_by: MatchMethod;
+  opening_type: OpeningType;
+  start_svg: ScenePoint;
+  end_svg: ScenePoint;
+  label_svg: ScenePoint;
+  label_pl: string;
+  has_warning: boolean;
+}
+
+export interface DiffSceneDTO {
+  baseline_project_id: string;
+  target_project_id: string;
+  baseline_state: ApartmentState;
+  target_state: ApartmentState;
+  view_mode: DiffViewMode;
+  coordinate_system: "svg_y_down";
+  units_model: "m";
+  scale_px_per_meter: number;
+  bounds_m: SceneBounds;
+  viewbox: SceneViewBox;
+  transform: SceneTransformParams;
+  draft_notice: string;
+  coordinate_frame_warning: string | null;
+  rooms: DiffSceneRoom[];
+  walls: DiffSceneWall[];
+  openings: DiffSceneOpening[];
+  legend_items: DiffLegendItem[];
+  structural_warnings: StructuralWarning[];
+}
+
+export interface ProjectLineage {
+  parent_relative_path: string;
+  parent_state: ApartmentState;
+  parent_sha256: string;
+  parent_revision: number;
+  cloned_at_utc: string;
+  note: string | null;
+}
+
+export interface PersistentChangeEntry {
+  entry_id: string;
+  timestamp_utc: string;
+  event_kind: ChangeEventKind;
+  revision: number;
+  sha256: string;
+  summary_pl: string;
+  operation_types: string[];
+  affected_element_ids: string[];
+  author_label: string | null;
+}
+
+export interface SnapshotRecord {
+  snapshot_id: string;
+  label: string;
+  note: string | null;
+  state: ApartmentState;
+  revision: number;
+  sha256: string;
+  relative_path: string;
+  created_at_utc: string;
+  size_bytes: number;
+}
+
+export interface ProjectChangeLog {
+  schema_version: "1.0";
+  project_id: string;
+  linked_relative_path: string;
+  state: ApartmentState;
+  lineage: ProjectLineage | null;
+  entries: PersistentChangeEntry[];
+  snapshots: SnapshotRecord[];
+  updated_at_utc: string | null;
+}
+
+export interface DiffSourceRef {
+  kind: "file" | "session" | "snapshot";
+  relative_path?: string | null;
+  session_id?: string | null;
+  snapshot_id?: string | null;
+}
+
+export interface CloneStateRequest {
+  target_relative_path: string;
+  target_state: ApartmentState;
+  new_name?: string | null;
+  note?: string | null;
+  overwrite?: boolean;
+  open_session?: boolean;
+}
+
+export interface CloneStateResponse {
+  source_relative_path: string;
+  project: ProjectSummary;
+  change_log: ProjectChangeLog;
+  session: SessionResponse | null;
+}
+
+export interface ChangeLogResponse {
+  change_log: ProjectChangeLog;
+  persisted: boolean;
+}
+
+export interface CreateSnapshotRequest {
+  label: string;
+  note?: string | null;
+  snapshot_id?: string | null;
+}
+
+export interface CreateSnapshotResponse {
+  snapshot: SnapshotRecord;
+  change_log: ProjectChangeLog;
+}
+
+export interface DiffCompareRequest {
+  baseline: DiffSourceRef;
+  target: DiffSourceRef;
+  options?: DiffOptions | null;
+  include_scene?: boolean;
+  view_mode?: DiffViewMode;
+}
+
+export interface DiffCompareResponse {
+  diff: ApartmentDiff;
+  scene: DiffSceneDTO | null;
+}
+
+export interface DiffExportRequest {
+  baseline: DiffSourceRef;
+  target: DiffSourceRef;
+  options?: DiffOptions | null;
+  format: DiffExportFormat;
+  view_mode?: DiffViewMode;
+  scale?: 20 | 50 | 100 | null;
+  paper?: "A4" | "A3";
+  include_docs?: boolean;
+}

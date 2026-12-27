@@ -125,11 +125,12 @@ def _safe_photo_archive_path(index: int, photo_id: str) -> str:
 
 
 def _is_unsafe_archive_name(name: str) -> bool:
-    if not name or "\x00" in name or "\\" in name:
+    if not name or "\x00" in name or "\r" in name or "\n" in name or "\\" in name:
         return True
     if name.startswith("/") or _WIN_DRIVE_RE.match(name):
         return True
-    return ".." in name.split("/")
+    parts = name.split("/")
+    return ".." in parts or "." in parts
 
 
 def _build_readme_text(ctx: DocumentationContext, *, included_files: list[str]) -> str:
@@ -542,4 +543,430 @@ def export_documentation_package(
         photos_stripped_of_exif=result.photos_stripped_of_exif,
         leaked_host_path=result.leaked_host_path,
         failure_reasons=result.failure_reasons,
+    )
+
+
+# ---------------------------------------------------------------------------
+# v0.7 – Differential Inventory transactional ZIP package
+# ---------------------------------------------------------------------------
+
+
+class DiffPackageManifest(BaseModel):
+    """Self-describing SHA-256 manifest for a differential inventory ZIP (zero host paths)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    manifest_version: Literal["1.0"] = "1.0"
+    package_kind: Literal["differential_inventory"] = "differential_inventory"
+    draft_notice: str = DRAFT_DOCUMENT_NOTICE
+    baseline_project_id: str
+    target_project_id: str
+    baseline_state: str
+    target_state: str
+    diff_mode: str
+    tolerance_m: float
+    generated_at_utc: str
+    geometric_area_note: str = GEOMETRIC_AREA_NOTE
+    structural_warning_count: int = Field(ge=0)
+    critical_warning_count: int = Field(ge=0)
+    includes_docs: bool = False
+    entries: tuple[ManifestEntry, ...] = ()
+
+
+def _redact_host_strings(value: str | None, forbidden: tuple[str, ...]) -> str | None:
+    if value is None:
+        return None
+    cleaned = value
+    for s in forbidden:
+        if not s:
+            continue
+        cleaned = cleaned.replace(s, "[ukryta_sciezka]")
+        escaped = s.replace("\\", "\\\\")
+        if escaped != s:
+            cleaned = cleaned.replace(escaped, "[ukryta_sciezka]")
+    return cleaned
+
+
+def _build_diff_readme_text(
+    diff: object,
+    *,
+    generated_at_utc: str,
+    included_files: list[str],
+    includes_docs: bool,
+) -> str:
+    from scan2plan.diff_engine import ApartmentDiff
+
+    assert isinstance(diff, ApartmentDiff)
+    lines = [
+        DRAFT_DOCUMENT_NOTICE,
+        "=" * len(DRAFT_DOCUMENT_NOTICE),
+        "",
+        (
+            f"Porównanie: {sanitize_xml_text(diff.baseline_project_id)} ({diff.baseline_state.value}) "
+            f"→ {sanitize_xml_text(diff.target_project_id)} ({diff.target_state.value})"
+        ),
+        f"Tryb dopasowania: {diff.options.mode.value} | Tolerancja: {diff.options.tolerance_m} m",
+        f"Wygenerowano (UTC): {generated_at_utc}",
+        (
+            f"Ostrzeżenia konstrukcyjne: {diff.summary.structural_warning_count} "
+            f"(krytyczne: {diff.summary.critical_warning_count})"
+        ),
+        f"Zawiera raporty DOCX/XLSX [docs]: {'tak' if includes_docs else 'nie'}",
+        "",
+        GEOMETRIC_AREA_NOTE,
+        "",
+        "Ważne zastrzeżenia:",
+        "- Dokumentacja ma charakter wyłącznie roboczy i nie stanowi formalnego projektu budowlanego.",
+        "- Typ konstrukcyjny 'nieznany' nie oznacza ściany działowej.",
+        "- Paczka nie zawiera podpisów, pieczątek ani wygenerowanych numerów uprawnień.",
+        "- Brakujące wymiary oznaczono jako 'brak danych' (nigdy nie zastępowane zerem).",
+        "",
+        "Zawartość paczki:",
+    ]
+    for apath in included_files:
+        lines.append(f"  - {apath}")
+    lines.append("  - manifest.json")
+    return "\n".join(lines) + "\n"
+
+
+def _contains_forbidden_path(text: str, forbidden: tuple[str, ...]) -> bool:
+    for s in forbidden:
+        if not s:
+            continue
+        if s in text:
+            return True
+        if s.replace("\\", "\\\\") in text:
+            return True
+    return False
+
+
+def verify_diff_zip_package(
+    zip_path: Path,
+    *,
+    expected_manifest: DiffPackageManifest | None = None,
+    forbidden_host_path: Path | None = None,
+    forbidden_host_paths: tuple[Path, ...] = (),
+) -> ZipVerificationResult:
+    """Audit a differential inventory ZIP archive for CRC, Zip Slip, symlinks, zip bombs, and SHA-256."""
+    from pydantic import ValidationError
+
+    reasons: list[str] = []
+    crc_ok = False
+    manifest_verified = False
+    draft_ok = False
+    no_slip = True
+    leaked_host = False
+    entry_count = 0
+    total_bytes = 0
+    host_candidates: list[str] = []
+    for p in (*((forbidden_host_path,) if forbidden_host_path is not None else ()), *forbidden_host_paths):
+        s = str(p.resolve())
+        if s and s not in host_candidates:
+            host_candidates.append(s)
+    forbidden_strs = tuple(host_candidates)
+
+    with zipfile.ZipFile(zip_path, mode="r") as zf:
+        infos = zf.infolist()
+        entry_count = len(infos)
+        if entry_count > MAX_ZIP_ENTRIES:
+            reasons.append(f"Paczka ZIP przekracza limit liczby plików ({entry_count} > {MAX_ZIP_ENTRIES}).")
+            return ZipVerificationResult(
+                path=zip_path,
+                entry_count=entry_count,
+                total_uncompressed_bytes=0,
+                crc_ok=False,
+                manifest_verified=False,
+                draft_notice_verified=False,
+                no_zip_slip_or_symlinks=False,
+                photos_stripped_of_exif=True,
+                leaked_host_path=False,
+                failure_reasons=tuple(reasons),
+            )
+
+        seen_names: set[str] = set()
+        for info in infos:
+            if _is_unsafe_archive_name(info.filename):
+                no_slip = False
+                reasons.append(f"Niedozwolona ścieżka w archiwum ZIP (Zip Slip): '{info.filename}'.")
+            mode = info.external_attr >> 16
+            ftype = stat.S_IFMT(mode)
+            if ftype != 0 and ftype != stat.S_IFREG:
+                no_slip = False
+                reasons.append(f"Wykryto niedozwolony typ pliku POSIX (symlink/special) w archiwum ZIP: '{info.filename}'.")
+            if info.filename in seen_names:
+                reasons.append(f"Duplikat wpisu w archiwum ZIP: '{info.filename}'.")
+            seen_names.add(info.filename)
+            total_bytes += max(0, info.file_size)
+
+        if total_bytes > MAX_ZIP_UNCOMPRESSED_BYTES:
+            reasons.append(
+                f"Rozmiar rozpakowanej paczki ZIP przekracza limit ({total_bytes} > {MAX_ZIP_UNCOMPRESSED_BYTES} B)."
+            )
+            return ZipVerificationResult(
+                path=zip_path,
+                entry_count=entry_count,
+                total_uncompressed_bytes=total_bytes,
+                crc_ok=False,
+                manifest_verified=False,
+                draft_notice_verified=False,
+                no_zip_slip_or_symlinks=no_slip,
+                photos_stripped_of_exif=True,
+                leaked_host_path=False,
+                failure_reasons=tuple(reasons),
+            )
+
+        budget = MAX_ZIP_UNCOMPRESSED_BYTES
+        member_bytes: dict[str, bytes] = {}
+        try:
+            for info in infos:
+                data = _read_zip_member_bounded(zf, info.filename, budget)
+                budget -= len(data)
+                if info.filename not in member_bytes:
+                    member_bytes[info.filename] = data
+            crc_ok = True
+        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError) as exc:
+            crc_ok = False
+            reasons.append(f"Błąd integralności / CRC-32 w pliku ZIP: {exc}")
+
+        if "manifest.json" not in seen_names or "manifest.json" not in member_bytes:
+            reasons.append("Brak pliku manifest.json w archiwum ZIP.")
+        else:
+            raw_manifest = member_bytes["manifest.json"]
+            manifest_text = raw_manifest.decode("utf-8", errors="replace")
+            if _contains_forbidden_path(manifest_text, forbidden_strs):
+                leaked_host = True
+                reasons.append("Wykryto wyciek ścieżki hosta w manifest.json.")
+            try:
+                manifest = DiffPackageManifest.model_validate_json(raw_manifest)
+            except (ValidationError, ValueError) as exc:
+                reasons.append(f"Nieprawidłowy plik manifest.json: {exc}")
+                manifest = None
+
+            if manifest is not None:
+                if expected_manifest is not None and manifest != expected_manifest:
+                    reasons.append("Manifest w archiwum ZIP różni się od oczekiwanego manifestu.")
+                manifest_paths = {e.archive_path for e in manifest.entries}
+                actual_non_manifest = seen_names - {"manifest.json"}
+                if manifest_paths != actual_non_manifest:
+                    reasons.append("Lista plików w ZIP nie odpowiada zawartości manifest.json.")
+                else:
+                    all_hashes_ok = True
+                    for entry in manifest.entries:
+                        data = member_bytes.get(entry.archive_path)
+                        if data is None or len(data) != entry.size_bytes:
+                            all_hashes_ok = False
+                            reasons.append(f"Niezgodny rozmiar pliku '{entry.archive_path}'.")
+                        elif _sha256_bytes(data) != entry.sha256:
+                            all_hashes_ok = False
+                            reasons.append(f"Niezgodny skrót SHA-256 pliku '{entry.archive_path}'.")
+                    manifest_verified = all_hashes_ok
+                draft_ok = DRAFT_DOCUMENT_NOTICE in manifest.draft_notice
+                if not draft_ok:
+                    reasons.append("Brak klauzuli roboczej w manifest.json.")
+
+        if "README_PACZKI.txt" not in member_bytes:
+            draft_ok = False
+            reasons.append("Brak pliku README_PACZKI.txt w archiwum ZIP.")
+        else:
+            readme_text = member_bytes["README_PACZKI.txt"].decode("utf-8", errors="replace")
+            if DRAFT_DOCUMENT_NOTICE not in readme_text:
+                draft_ok = False
+                reasons.append("Brak klauzuli roboczej w README_PACZKI.txt.")
+
+        # Scan text members (diff.json, README, SVG, DXF) for leaked host paths.
+        if forbidden_strs:
+            for apath, data in member_bytes.items():
+                if apath == "manifest.json":
+                    continue
+                if apath.endswith((".json", ".txt", ".svg", ".dxf")) and _contains_forbidden_path(
+                    data.decode("utf-8", errors="replace"), forbidden_strs
+                ):
+                    leaked_host = True
+                    reasons.append(f"Wykryto wyciek ścieżki hosta w pliku '{apath}'.")
+
+    return ZipVerificationResult(
+        path=zip_path,
+        entry_count=entry_count,
+        total_uncompressed_bytes=total_bytes,
+        crc_ok=crc_ok,
+        manifest_verified=manifest_verified,
+        draft_notice_verified=draft_ok,
+        no_zip_slip_or_symlinks=no_slip,
+        photos_stripped_of_exif=True,
+        leaked_host_path=leaked_host,
+        failure_reasons=tuple(reasons),
+    )
+
+
+def export_diff_package(
+    diff: object,
+    baseline: Apartment,
+    target: Apartment,
+    output_path: Path | str,
+    *,
+    scale: int | None = None,
+    paper: str = "A4",
+    include_docs: bool = True,
+    generated_at_utc: str | None = None,
+) -> ZipVerificationResult:
+    """Build a transactional differential inventory ZIP package with SHA-256 manifest."""
+    from datetime import UTC, datetime
+
+    from scan2plan.diff_dxf_export import export_diff_dxf
+    from scan2plan.diff_engine import ApartmentDiff, DiffViewMode
+    from scan2plan.diff_pdf_export import export_diff_pdf, export_diff_report_pdf
+    from scan2plan.diff_svg_export import export_diff_svg, validate_diff_matches_apartments
+
+    if not isinstance(diff, ApartmentDiff):
+        raise TypeError("Parametr 'diff' musi być instancją ApartmentDiff.")
+    validate_diff_matches_apartments(diff, baseline, target)
+
+    if include_docs:
+        from scan2plan.diff_docs_export import export_diff_docx, export_diff_xlsx
+        from scan2plan.docx_export import _require_python_docx
+        from scan2plan.xlsx_export import _require_openpyxl
+
+        _require_openpyxl()
+        _require_python_docx()
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ts_utc = generated_at_utc or datetime.now(UTC).isoformat()
+
+    forbidden_paths: list[Path] = [out.parent]
+    for raw_p in (diff.baseline_path, diff.target_path):
+        if raw_p:
+            p = Path(raw_p)
+            if p.parent != Path("."):
+                forbidden_paths.append(p.parent)
+    forbidden_tuple = tuple(dict.fromkeys(p.resolve() for p in forbidden_paths))
+    forbidden_strs = tuple(str(p) for p in forbidden_tuple)
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".scan2plan_diff_pkg_", suffix=".zip", dir=str(out.parent))
+    tmp_zip = Path(tmp_name)
+
+    try:
+        os.close(fd)
+        with tempfile.TemporaryDirectory(prefix="scan2plan_diff_stage_") as stage_dir:
+            stage = Path(stage_dir)
+            staged_files: list[tuple[str, bytes]] = []
+
+            def _add_file(archive_path: str, file_path: Path) -> None:
+                staged_files.append((archive_path, file_path.read_bytes()))
+
+            # Strip local host paths and redact any host path embedded in labels/names.
+            sanitized_diff = diff.model_copy(
+                update={
+                    "baseline_path": None,
+                    "target_path": None,
+                    "baseline_label": _redact_host_strings(diff.baseline_label, forbidden_strs),
+                    "target_label": _redact_host_strings(diff.target_label, forbidden_strs),
+                    "baseline_name": _redact_host_strings(diff.baseline_name, forbidden_strs) or diff.baseline_project_id,
+                    "target_name": _redact_host_strings(diff.target_name, forbidden_strs) or diff.target_project_id,
+                }
+            )
+            diff_bytes = (sanitized_diff.model_dump_json(indent=2) + "\n").encode("utf-8")
+            staged_files.append(("00_raport/diff.json", diff_bytes))
+
+            rep_pdf_p = stage / "raport_roznic.pdf"
+            export_diff_report_pdf(sanitized_diff, baseline, target, rep_pdf_p, paper=paper)
+            _add_file("00_raport/raport_roznic.pdf", rep_pdf_p)
+
+            view_files = (
+                (DiffViewMode.DEMOLITION, "rzut_wyburzen"),
+                (DiffViewMode.NEW_ELEMENTS, "rzut_nowych_elementow"),
+                (DiffViewMode.COMBINED, "porownanie_laczne"),
+            )
+            for mode, stem in view_files:
+                svg_p = stage / f"{stem}.svg"
+                export_diff_svg(sanitized_diff, baseline, target, svg_p, view_mode=mode)
+                _add_file(f"01_rzuty/{stem}.svg", svg_p)
+
+                dxf_p = stage / f"{stem}.dxf"
+                export_diff_dxf(sanitized_diff, baseline, target, dxf_p, view_mode=mode)
+                _add_file(f"01_rzuty/{stem}.dxf", dxf_p)
+
+                pdf_p = stage / f"{stem}.pdf"
+                export_diff_pdf(
+                    sanitized_diff, baseline, target, pdf_p, view_mode=mode, scale=scale, paper=paper
+                )
+                _add_file(f"01_rzuty/{stem}.pdf", pdf_p)
+
+            if include_docs:
+                xlsx_p = stage / "raport_roznic.xlsx"
+                export_diff_xlsx(sanitized_diff, xlsx_p)
+                _add_file("02_zestawienia/raport_roznic.xlsx", xlsx_p)
+
+                docx_p = stage / "raport_roznic.docx"
+                export_diff_docx(sanitized_diff, baseline, target, docx_p)
+                _add_file("02_zestawienia/raport_roznic.docx", docx_p)
+
+            readme_bytes = _build_diff_readme_text(
+                sanitized_diff,
+                generated_at_utc=ts_utc,
+                included_files=[ap for ap, _ in staged_files],
+                includes_docs=include_docs,
+            ).encode("utf-8")
+            staged_files.append(("README_PACZKI.txt", readme_bytes))
+
+            entries = tuple(
+                ManifestEntry(
+                    archive_path=ap,
+                    size_bytes=len(data),
+                    sha256=_sha256_bytes(data),
+                )
+                for ap, data in staged_files
+            )
+            manifest = DiffPackageManifest(
+                baseline_project_id=sanitized_diff.baseline_project_id,
+                target_project_id=sanitized_diff.target_project_id,
+                baseline_state=sanitized_diff.baseline_state.value,
+                target_state=sanitized_diff.target_state.value,
+                diff_mode=sanitized_diff.options.mode.value,
+                tolerance_m=sanitized_diff.options.tolerance_m,
+                generated_at_utc=ts_utc,
+                structural_warning_count=sanitized_diff.summary.structural_warning_count,
+                critical_warning_count=sanitized_diff.summary.critical_warning_count,
+                includes_docs=include_docs,
+                entries=entries,
+            )
+            manifest_bytes = (manifest.model_dump_json(indent=2) + "\n").encode("utf-8")
+
+            with zipfile.ZipFile(tmp_zip, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for ap, data in staged_files:
+                    zi = zipfile.ZipInfo(filename=ap, date_time=(2026, 1, 1, 0, 0, 0))
+                    zi.compress_type = zipfile.ZIP_DEFLATED
+                    zi.external_attr = (stat.S_IFREG | 0o644) << 16
+                    zf.writestr(zi, data)
+                mzi = zipfile.ZipInfo(filename="manifest.json", date_time=(2026, 1, 1, 0, 0, 0))
+                mzi.compress_type = zipfile.ZIP_DEFLATED
+                mzi.external_attr = (stat.S_IFREG | 0o644) << 16
+                zf.writestr(mzi, manifest_bytes)
+
+        result = verify_diff_zip_package(
+            tmp_zip,
+            expected_manifest=manifest,
+            forbidden_host_paths=forbidden_tuple,
+        )
+        if not result.is_valid:
+            raise ZipVerificationError(result)
+        os.replace(tmp_zip, out)
+    except BaseException:
+        try:
+            tmp_zip.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    return ZipVerificationResult(
+        path=out,
+        entry_count=result.entry_count,
+        total_uncompressed_bytes=result.total_uncompressed_bytes,
+        crc_ok=result.crc_ok,
+        manifest_verified=result.manifest_verified,
+        draft_notice_verified=result.draft_notice_verified,
+        no_zip_slip_or_symlinks=result.no_zip_slip_or_symlinks,
+        photos_stripped_of_exif=result.photos_stripped_of_exif,
+        leaked_host_path=result.leaked_host_path,
+        failure_reasons=(),
     )

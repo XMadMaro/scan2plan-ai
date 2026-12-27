@@ -913,6 +913,292 @@ def _cmd_export_package(args: argparse.Namespace) -> int:
         return 1
 
 
+def _atomic_copy_to(src_path: Path, target_path: Path) -> None:
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=target_path.parent, prefix=f".{target_path.name}.", suffix=".tmp"
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as dst, src_path.open("rb") as src:
+            shutil.copyfileobj(src, dst)
+            dst.flush()
+            os.fsync(dst.fileno())
+        os.replace(tmp_path, target_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _cmd_clone_state(args: argparse.Namespace) -> int:
+    from scan2plan.change_history import ChangeHistoryError, clone_apartment_to_state
+    from scan2plan.models import ApartmentState
+
+    try:
+        target_state = ApartmentState(args.state)
+    except ValueError:
+        print(
+            f"BŁĄD: Nieprawidłowy stan '{args.state}'. "
+            "Dozwolone: archival, observed, proposed, as_built.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        if args.workspace:
+            store = WorkspaceStore(Path(args.workspace))
+            src_resolved, src_apt, _ = store.read_apartment(args.input_file)
+            report = validate_apartment(src_apt)
+            if not report.is_valid:
+                print(
+                    f"BŁĄD: Klonowanie stanu zablokowane przez {report.error_count} błędów walidacji.",
+                    file=sys.stderr,
+                )
+                return 1
+            src_rel = store.to_relative_posix(src_resolved)
+            saved_path, _, _, _ = store.clone_project_state(
+                src_rel,
+                args.output,
+                target_state,
+                source_apartment=src_apt,
+                source_revision=0,
+                new_name=args.name,
+                note=args.note,
+                overwrite=args.overwrite,
+            )
+            print(f"OK: Sklonowano '{src_rel}' -> '{store.to_relative_posix(saved_path)}' ({target_state.value})")
+            return 0
+
+        input_path = Path(args.input_file)
+        apartment, report = load_and_validate_json(input_path)
+        if apartment is None or not report.is_valid:
+            _print_validation_summary(report, file=sys.stderr)
+            return 1
+        out_path = Path(args.output)
+        if out_path.exists() and not args.overwrite:
+            print(
+                f"BŁĄD: Plik docelowy '{out_path}' już istnieje (użyj --overwrite, aby nadpisać).",
+                file=sys.stderr,
+            )
+            return 1
+        cloned = clone_apartment_to_state(apartment, target_state, new_name=args.name)
+        payload = (cloned.model_dump_json(indent=2) + "\n").encode("utf-8")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=out_path.parent, prefix=f".{out_path.name}.", suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, out_path)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        print(f"OK: Sklonowano '{input_path}' -> '{out_path}' ({target_state.value})")
+        return 0
+    except (ChangeHistoryError, WorkspaceError, WorkspaceNotFoundError, OSError, ValidationError, ValueError) as exc:
+        print(f"BŁĄD klonowania stanu: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_diff(args: argparse.Namespace) -> int:
+    from scan2plan.diff_docs_export import DiffDocxVerificationError, DiffXlsxVerificationError
+    from scan2plan.diff_dxf_export import DiffDxfVerificationError, export_diff_dxf
+    from scan2plan.diff_engine import (
+        DiffBlockedError,
+        DiffMode,
+        DiffOptions,
+        DiffViewMode,
+        compare_apartments,
+    )
+    from scan2plan.diff_pdf_export import (
+        DiffPdfVerificationError,
+        export_diff_pdf,
+        export_diff_report_pdf,
+    )
+    from scan2plan.diff_svg_export import DiffSvgVerificationError, export_diff_svg
+    from scan2plan.documentation import DocsDependencyError
+    from scan2plan.package_export import ZipVerificationError, export_diff_package
+
+    fmt = args.format
+    include_docs = not args.no_docs
+    needs_docs = fmt in ("xlsx", "docx") or (fmt in ("all", "zip") and include_docs)
+
+    try:
+        if needs_docs:
+            from scan2plan.docx_export import _require_python_docx
+            from scan2plan.xlsx_export import _require_openpyxl
+
+            _require_openpyxl()
+            _require_python_docx()
+
+        base_path = Path(args.baseline_file)
+        tgt_path = Path(args.target_file)
+        baseline, b_report = load_and_validate_json(base_path)
+        if baseline is None or not b_report.is_valid:
+            print(f"BŁĄD walidacji stanu bazowego '{base_path}':", file=sys.stderr)
+            _print_validation_summary(b_report, file=sys.stderr)
+            return 1
+        target, t_report = load_and_validate_json(tgt_path)
+        if target is None or not t_report.is_valid:
+            print(f"BŁĄD walidacji stanu docelowego '{tgt_path}':", file=sys.stderr)
+            _print_validation_summary(t_report, file=sys.stderr)
+            return 1
+        mode = DiffMode(args.mode)
+        view_mode = DiffViewMode(args.view)
+        scale = _parse_optional_scale(args.scale)
+        opts = DiffOptions(mode=mode, tolerance_m=args.tolerance)
+        diff = compare_apartments(
+            baseline,
+            target,
+            options=opts,
+            baseline_label=base_path.name,
+            target_label=tgt_path.name,
+            baseline_path=base_path.name,
+            target_path=tgt_path.name,
+        )
+        out = Path(args.output)
+
+        if fmt == "all":
+            if out.exists() and not out.is_dir():
+                print(
+                    f"BŁĄD: Ścieżka wyjściowa '{out}' istnieje i nie jest katalogiem.",
+                    file=sys.stderr,
+                )
+                return 1
+            staged: list[tuple[Path, str]] = []
+            with tempfile.TemporaryDirectory(prefix="scan2plan_diff_cli_") as stage_dir_str:
+                stage = Path(stage_dir_str)
+                diff_json_p = stage / "diff.json"
+                diff_json_p.write_text(diff.model_dump_json(indent=2) + "\n", encoding="utf-8")
+                staged.append((diff_json_p, "diff.json"))
+
+                rep_p = stage / "raport_roznic.pdf"
+                export_diff_report_pdf(diff, baseline, target, rep_p, paper=args.paper)
+                staged.append((rep_p, "raport_roznic.pdf"))
+
+                for vm, stem in (
+                    (DiffViewMode.DEMOLITION, "rzut_wyburzen"),
+                    (DiffViewMode.NEW_ELEMENTS, "rzut_nowych_elementow"),
+                    (DiffViewMode.COMBINED, "porownanie_laczne"),
+                ):
+                    svg_p = stage / f"{stem}.svg"
+                    export_diff_svg(diff, baseline, target, svg_p, view_mode=vm)
+                    staged.append((svg_p, f"{stem}.svg"))
+
+                    dxf_p = stage / f"{stem}.dxf"
+                    export_diff_dxf(diff, baseline, target, dxf_p, view_mode=vm)
+                    staged.append((dxf_p, f"{stem}.dxf"))
+
+                    pdf_p = stage / f"{stem}.pdf"
+                    export_diff_pdf(
+                        diff, baseline, target, pdf_p, view_mode=vm, scale=scale, paper=args.paper
+                    )
+                    staged.append((pdf_p, f"{stem}.pdf"))
+
+                if include_docs:
+                    from scan2plan.diff_docs_export import export_diff_docx, export_diff_xlsx
+
+                    xlsx_p = stage / "raport_roznic.xlsx"
+                    export_diff_xlsx(diff, xlsx_p)
+                    staged.append((xlsx_p, "raport_roznic.xlsx"))
+
+                    docx_p = stage / "raport_roznic.docx"
+                    export_diff_docx(diff, baseline, target, docx_p)
+                    staged.append((docx_p, "raport_roznic.docx"))
+
+                # Transactional batch commit with backup rollback if any rename fails.
+                out.mkdir(parents=True, exist_ok=True)
+                backups: list[tuple[Path, bytes | None]] = []
+                for _, fname in staged:
+                    dst = out / fname
+                    if dst.exists() and not dst.is_file():
+                        raise ValueError(f"Element docelowy '{dst}' istnieje i nie jest zwykłym plikiem.")
+                    backups.append((dst, dst.read_bytes() if dst.is_file() else None))
+                try:
+                    for staged_path, fname in staged:
+                        _atomic_copy_to(staged_path, out / fname)
+                except BaseException:
+                    for dst, prev_bytes in backups:
+                        if prev_bytes is None:
+                            dst.unlink(missing_ok=True)
+                        else:
+                            with tempfile.NamedTemporaryFile(dir=out, delete=False) as bf:
+                                bf.write(prev_bytes)
+                                bf.flush()
+                                os.fsync(bf.fileno())
+                                bp = Path(bf.name)
+                            os.replace(bp, dst)
+                    raise
+                for _, fname in staged:
+                    print(f"OK: {out / fname}")
+        elif fmt == "json":
+            with tempfile.TemporaryDirectory(prefix="scan2plan_diff_cli_") as stage_dir_str:
+                p = Path(stage_dir_str) / "diff.json"
+                p.write_text(diff.model_dump_json(indent=2) + "\n", encoding="utf-8")
+                _atomic_copy_to(p, out)
+            print(f"OK: {out}")
+        elif fmt == "svg":
+            export_diff_svg(diff, baseline, target, out, view_mode=view_mode)
+            print(f"OK: {out}")
+        elif fmt == "dxf":
+            export_diff_dxf(diff, baseline, target, out, view_mode=view_mode)
+            print(f"OK: {out}")
+        elif fmt == "pdf":
+            export_diff_pdf(diff, baseline, target, out, view_mode=view_mode, scale=scale, paper=args.paper)
+            print(f"OK: {out}")
+        elif fmt == "report_pdf":
+            export_diff_report_pdf(diff, baseline, target, out, paper=args.paper)
+            print(f"OK: {out}")
+        elif fmt == "xlsx":
+            from scan2plan.diff_docs_export import export_diff_xlsx
+
+            export_diff_xlsx(diff, out)
+            print(f"OK: {out}")
+        elif fmt == "docx":
+            from scan2plan.diff_docs_export import export_diff_docx
+
+            export_diff_docx(diff, baseline, target, out)
+            print(f"OK: {out}")
+        else:
+            res = export_diff_package(
+                diff,
+                baseline,
+                target,
+                out,
+                scale=scale,
+                paper=args.paper,
+                include_docs=include_docs,
+            )
+            print(f"ZIP OK: {res.path} (plików: {res.entry_count}, CRC OK: {res.crc_ok})")
+
+        if diff.summary.structural_warning_count > 0:
+            print(
+                f"UWAGA: Ostrzeżenia konstrukcyjne: {diff.summary.structural_warning_count} "
+                f"(krytyczne: {diff.summary.critical_warning_count})."
+            )
+        return 0
+    except (
+        DocsDependencyError,
+        DiffBlockedError,
+        DiffSvgVerificationError,
+        DiffDxfVerificationError,
+        DiffPdfVerificationError,
+        DiffXlsxVerificationError,
+        DiffDocxVerificationError,
+        ZipVerificationError,
+        PdfFontError,
+        PdfScaleOverflowError,
+        GeometryError,
+        OSError,
+        ValidationError,
+        ValueError,
+    ) as exc:
+        print(f"BŁĄD porównania różnicowego: {exc}", file=sys.stderr)
+        return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create top-level CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -1107,6 +1393,68 @@ def build_parser() -> argparse.ArgumentParser:
     export_pkg_parser.add_argument("--no-photo-pdf", action="store_true", help="Pomiń PDF foto w paczce.")
     export_pkg_parser.add_argument("--no-floor-plan", action="store_true", help="Pomiń rzut 2D w DOCX.")
     export_pkg_parser.set_defaults(func=_cmd_export_package)
+
+    clone_parser = subparsers.add_parser(
+        "clone-state",
+        help="Sklonuj model lokalu do nowego stanu cyklu życia z zachowaniem project_id i blokad APPROVED.",
+    )
+    clone_parser.add_argument("input_file", help="Ścieżka do źródłowego pliku JSON (lub względna w --workspace).")
+    clone_parser.add_argument(
+        "--state",
+        required=True,
+        choices=("archival", "observed", "proposed", "as_built"),
+        help="Docelowy stan cyklu życia modelu.",
+    )
+    clone_parser.add_argument("--output", "-o", required=True, help="Ścieżka pliku docelowego JSON.")
+    clone_parser.add_argument("--name", default=None, help="Opcjonalna nowa nazwa lokalu.")
+    clone_parser.add_argument("--note", default=None, help="Opcjonalna notatka do rodowodu (lineage).")
+    clone_parser.add_argument(
+        "--workspace",
+        default=None,
+        help="Opcjonalny katalog roboczy (zapisuje także sidecar history/ z lineage).",
+    )
+    clone_parser.add_argument("--overwrite", action="store_true", help="Pozwól nadpisać istniejący plik.")
+    clone_parser.set_defaults(func=_cmd_clone_state)
+
+    diff_parser = subparsers.add_parser(
+        "diff",
+        help="Porównaj dwa stany lokalu i wygeneruj raport różnic oraz rzuty wyburzeń/nowych elementów.",
+    )
+    diff_parser.add_argument("baseline_file", help="Ścieżka do pliku JSON stanu bazowego.")
+    diff_parser.add_argument("target_file", help="Ścieżka do pliku JSON stanu docelowego.")
+    diff_parser.add_argument(
+        "--output",
+        "-o",
+        required=True,
+        help="Katalog docelowy (dla --format all) lub ścieżka pliku (dla pojedynczego formatu).",
+    )
+    diff_parser.add_argument(
+        "--mode",
+        choices=("id_and_geometry", "id_only"),
+        default="id_and_geometry",
+        help="Tryb parowania elementów (domyślnie id_and_geometry).",
+    )
+    diff_parser.add_argument(
+        "--view",
+        choices=("demolition", "new_elements", "combined"),
+        default="combined",
+        help="Widok pojedynczego rzutu SVG/DXF/PDF (domyślnie combined).",
+    )
+    diff_parser.add_argument(
+        "--format",
+        choices=("all", "json", "svg", "dxf", "pdf", "report_pdf", "xlsx", "docx", "zip"),
+        default="all",
+        help="Format eksportu (domyślnie all).",
+    )
+    diff_parser.add_argument("--scale", default=None, help="Opcjonalna skala PDF: 1:20, 1:50 lub 1:100.")
+    diff_parser.add_argument("--paper", choices=("A4", "A3"), default="A4", help="Format arkusza PDF.")
+    diff_parser.add_argument("--tolerance", type=float, default=0.01, help="Tolerancja geometryczna [m] (domyślnie 0.01).")
+    diff_parser.add_argument(
+        "--no-docs",
+        action="store_true",
+        help="Pomiń opcjonalne raporty XLSX/DOCX ([docs]) w trybach all i zip.",
+    )
+    diff_parser.set_defaults(func=_cmd_diff)
 
     return parser
 

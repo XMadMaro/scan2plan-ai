@@ -1,0 +1,78 @@
+{
+  "schema_version": "1.1",
+  "project_id": "DIFF-KAMIENICA-001",
+  "name": "Kamienica – ukośne ściany (stan zaobserwowany)",
+  "units": "m",
+  "state": "observed",
+  "vertices": [
+    {"id": "v1", "x": 0.0, "y": 0.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v2", "x": 4.2, "y": 0.35, "source": "laser_measurement", "status": "measured"},
+    {"id": "v3", "x": 3.85, "y": 3.55, "source": "laser_measurement", "status": "measured"},
+    {"id": "v4", "x": -0.25, "y": 3.1, "source": "laser_measurement", "status": "measured"}
+  ],
+  "boundary_segments": [
+    {"id": "s1", "start_vertex_id": "v1", "end_vertex_id": "v2", "status": "measured"},
+    {"id": "s2", "start_vertex_id": "v2", "end_vertex_id": "v3", "status": "measured"},
+    {"id": "s3", "start_vertex_id": "v3", "end_vertex_id": "v4", "status": "measured"},
+    {"id": "s4", "start_vertex_id": "v4", "end_vertex_id": "v1", "status": "measured"}
+  ],
+  "rooms": [
+    {
+      "id": "r_kam",
+      "name": "Pokój kamienica",
+      "vertex_ids": ["v1", "v2", "v3", "v4"],
+      "height_m": 3.4,
+      "height_source": "laser_measurement",
+      "height_status": "measured"
+    }
+  ],
+  "walls": [
+    {
+      "id": "w_lb",
+      "face_segment_ids": ["s1"],
+      "thickness_m": 0.52,
+      "structural_type": "load_bearing",
+      "source": "laser_measurement",
+      "status": "approved"
+    },
+    {
+      "id": "w_east",
+      "face_segment_ids": ["s2"],
+      "thickness_m": 0.38,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "w_north",
+      "face_segment_ids": ["s3"],
+      "thickness_m": 0.45,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "w_west",
+      "face_segment_ids": ["s4"],
+      "thickness_m": 0.5,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    }
+  ],
+  "openings": [
+    {
+      "id": "win_k",
+      "opening_type": "window",
+      "segment_id": "s3",
+      "reference_vertex_id": "v3",
+      "distance_from_ref_m": 1.0,
+      "width_m": 1.2,
+      "height_m": 1.8,
+      "sill_height_m": 0.8,
+      "wall_id": "w_north",
+      "source": "laser_measurement",
+      "status": "measured"
+    }
+  ]
+}

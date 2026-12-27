@@ -4,6 +4,8 @@ import {
   Download,
   FilePlus2,
   FileText,
+  GitBranchPlus,
+  GitCompare,
   PanelBottom,
   PanelLeft,
   PanelRight,
@@ -30,6 +32,8 @@ interface TopBarProps {
   onRedo: () => void;
   onSave: () => void;
   onOpenSaveAs: () => void;
+  onOpenCloneState: () => void;
+  onOpenDiff: () => void;
   onOpenDossier: () => void;
   onOpenExport: () => void;
   onOpenNewProject: () => void;
@@ -48,21 +52,23 @@ export function TopBar({
   onRedo,
   onSave,
   onOpenSaveAs,
+  onOpenCloneState,
+  onOpenDiff,
   onOpenDossier,
   onOpenExport,
   onOpenNewProject,
 }: TopBarProps) {
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between border-b border-slate-700 bg-slate-900 px-3 text-slate-100">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <div className="flex items-center gap-1.5 pr-2 border-r border-slate-700">
+    <header className="flex h-11 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-slate-700 bg-slate-900 px-3 text-slate-100">
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+        <div className="flex shrink-0 items-center gap-1.5 pr-2 border-r border-slate-700">
           <Compass className="h-4 w-4 text-blue-400" />
           <span className="text-xs font-semibold tracking-wide text-white whitespace-nowrap">
             Scan2Plan AI
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <Button
             variant={leftOpen ? "graphite" : "ghostDark"}
             size="icon"
@@ -93,14 +99,14 @@ export function TopBar({
         </div>
 
         {session ? (
-          <div className="flex min-w-0 items-center gap-2 pl-2 border-l border-slate-700">
-            <span className="truncate text-xs font-medium text-white" title={session.relative_path}>
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pl-2 border-l border-slate-700">
+            <span className="min-w-0 truncate text-xs font-medium text-white" title={session.relative_path}>
               {session.scene.project_name}
             </span>
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-300 tabular-nums shrink-0">
+            <span className="hidden xl:inline-block rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-300 tabular-nums shrink-0">
               {session.scene.project_id} · r{session.summary.current_revision}
             </span>
-            <Badge variant="neutral" className="border-slate-600 bg-slate-800 text-slate-200 shrink-0">
+            <Badge variant="neutral" className="hidden md:inline-flex border-slate-600 bg-slate-800 text-slate-200 shrink-0">
               {STATE_LABELS[session.scene.state] ?? session.scene.state}
             </Badge>
             {session.summary.is_dirty && (
@@ -127,16 +133,17 @@ export function TopBar({
         )}
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 shrink-0">
         <Button
           variant="graphite"
           size="sm"
           disabled={busy}
           onClick={onOpenNewProject}
           title="Utwórz nowy projekt lub odrysuj z podkładu archiwalnego"
+          aria-label="Nowy projekt"
         >
           <FilePlus2 className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Nowy projekt</span>
+          <span className="hidden xl:inline">Nowy projekt</span>
         </Button>
         <div className="mx-0.5 h-5 w-px bg-slate-700" />
         <Button
@@ -148,7 +155,7 @@ export function TopBar({
           aria-label="Cofnij"
         >
           <Undo2 className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Cofnij</span>
+          <span className="hidden xl:inline">Cofnij</span>
         </Button>
         <Button
           variant="graphite"
@@ -159,7 +166,7 @@ export function TopBar({
           aria-label="Ponów"
         >
           <Redo2 className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Ponów</span>
+          <span className="hidden xl:inline">Ponów</span>
         </Button>
         <div className="mx-0.5 h-5 w-px bg-slate-700" />
         <Button
@@ -168,6 +175,7 @@ export function TopBar({
           disabled={!session || busy}
           onClick={onSave}
           title="Zapisz (Ctrl+S)"
+          aria-label="Zapisz"
         >
           <Save className="h-3.5 w-3.5" />
           <span>Zapisz</span>
@@ -178,9 +186,34 @@ export function TopBar({
           disabled={!session || busy}
           onClick={onOpenSaveAs}
           title="Zapisz jako nowy plik w katalogu roboczym"
+          aria-label="Zapisz jako"
         >
           <SaveAll className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">Zapisz jako</span>
+          <span className="hidden 2xl:inline">Zapisz jako</span>
+        </Button>
+        <Button
+          variant="graphite"
+          size="sm"
+          data-testid="topbar-clone-state-btn"
+          disabled={!session || busy}
+          onClick={onOpenCloneState}
+          title="Utwórz nowy stan cyklu życia (archival / observed / proposed / as_built)"
+          aria-label="Nowy stan"
+        >
+          <GitBranchPlus className="h-3.5 w-3.5" />
+          <span className="hidden 2xl:inline">Nowy stan</span>
+        </Button>
+        <Button
+          variant="graphite"
+          size="sm"
+          data-testid="topbar-diff-btn"
+          disabled={busy}
+          onClick={onOpenDiff}
+          title="Porównaj stany (rzut wyburzeń, nowych elementów i raport różnic)"
+          aria-label="Porównaj"
+        >
+          <GitCompare className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">Porównaj</span>
         </Button>
         <Button
           variant="graphite"
@@ -188,9 +221,10 @@ export function TopBar({
           disabled={!session || busy}
           onClick={onOpenDossier}
           title="Karta lokalu, zdjęcia i braki danych (dossier)"
+          aria-label="Dokumentacja"
         >
           <FileText className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">Dokumentacja</span>
+          <span className="hidden 2xl:inline">Dokumentacja</span>
         </Button>
         <Button
           variant="default"

@@ -1,11 +1,18 @@
 import type {
   ApartmentState,
+  ChangeEventKind,
+  ChangeKind,
+  DiffExportFormat,
+  DiffViewMode,
   HistoricalSubject,
+  MatchMethod,
   MeasurementSource,
+  OpeningChangeKind,
   OpeningType,
   PhotoElementKind,
   ProposalStatus,
   StructuralType,
+  StructuralWarningSeverity,
   SwingDirection,
   TranscriptOrigin,
   ValidationSeverity,
@@ -212,3 +219,72 @@ export const PHOTO_ELEMENT_KIND_LABELS: Record<PhotoElementKind, string> = {
   opening: "Otwór",
   segment: "Odcinek",
 };
+
+export const DIFF_VIEW_LABELS: Record<DiffViewMode, string> = {
+  demolition: "Rzut wyburzeń",
+  new_elements: "Rzut nowych elementów",
+  combined: "Porównanie łączne",
+};
+
+export const CHANGE_KIND_LABELS: Record<ChangeKind, string> = {
+  unchanged: "Bez zmian",
+  modified: "Zmodyfikowano",
+  added: "Nowy",
+  removed: "Usunięty / wyburzony",
+};
+
+export const OPENING_CHANGE_LABELS: Record<OpeningChangeKind, string> = {
+  unchanged: "Bez zmian",
+  modified: "Zmodyfikowano",
+  added: "Nowy (w nowej ścianie)",
+  removed: "Usunięty (ze ścianą)",
+  bricked_up: "Zamurowany",
+  pierced: "Wykuty (w istniejącej ścianie)",
+};
+
+export const MATCH_METHOD_LABELS: Record<MatchMethod, string> = {
+  id: "ID",
+  geometry: "Geometria",
+  none: "Brak pary",
+};
+
+export const DIFF_WARNING_SEVERITY_LABELS: Record<StructuralWarningSeverity, string> = {
+  WARNING: "Ostrzeżenie",
+  CRITICAL: "Krytyczne",
+};
+
+export const CHANGE_EVENT_LABELS: Record<ChangeEventKind, string> = {
+  saved: "Zapis pliku",
+  saved_as: "Zapis jako nowy plik",
+  cloned_from: "Klon stanu",
+  snapshot_created: "Utworzenie snapshotu",
+  restored_notice: "Przywrócenie",
+};
+
+export const DIFF_EXPORT_FORMAT_LABELS: Record<DiffExportFormat, string> = {
+  json: "JSON – Dane porównania (ApartmentDiff)",
+  svg: "SVG – Rzut różnicowy (szrafury B&W)",
+  dxf: "DXF R2010 – Warstwy wyburzeń i nowych elementów (mm)",
+  pdf: "PDF – Rzut różnicowy (poglądowy lub w skali)",
+  report_pdf: "PDF – Raport różnic i ostrzeżeń",
+  xlsx: "XLSX – Zestawienie różnic (5 arkuszy, .[docs])",
+  docx: "DOCX – Opis różnic z podglądami PNG (.[docs])",
+  zip: "ZIP – Kompletna paczka różnicowa SHA-256",
+};
+
+export function changeKindBadgeVariant(
+  kind: ChangeKind | OpeningChangeKind,
+): "neutral" | "warning" | "success" | "danger" {
+  switch (kind) {
+    case "added":
+    case "pierced":
+      return "success";
+    case "removed":
+    case "bricked_up":
+      return "danger";
+    case "modified":
+      return "warning";
+    case "unchanged":
+      return "neutral";
+  }
+}

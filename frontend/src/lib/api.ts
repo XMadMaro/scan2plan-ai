@@ -6,7 +6,15 @@ import type {
   ApplyResponse,
   CalibrateUnderlayRequest,
   CalibrateUnderlayResponse,
+  ChangeLogResponse,
+  CloneStateRequest,
+  CloneStateResponse,
   CreateProjectResponse,
+  CreateSnapshotRequest,
+  CreateSnapshotResponse,
+  DiffCompareRequest,
+  DiffCompareResponse,
+  DiffExportRequest,
   DossierMetadata,
   DossierResponse,
   DraftApartmentPreviewResponse,
@@ -397,6 +405,37 @@ export const scan2planApi = {
       params,
       `scan2plan_export${suffix}.${ext}`,
     );
+  },
+
+  cloneState: (sessionId: string, payload: CloneStateRequest) =>
+    requestJson<CloneStateResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/clone-state`, {
+      method: "POST",
+      body: payload,
+    }),
+
+  getChangeLog: (sessionId: string, signal?: AbortSignal) =>
+    requestJson<ChangeLogResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/change-log`, {
+      signal,
+    }),
+
+  createSnapshot: (sessionId: string, payload: CreateSnapshotRequest) =>
+    requestJson<CreateSnapshotResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/snapshots`, {
+      method: "POST",
+      body: payload,
+    }),
+
+  compareDiff: (payload: DiffCompareRequest) =>
+    requestJson<DiffCompareResponse>("/api/diff/compare", {
+      method: "POST",
+      body: payload,
+    }),
+
+  exportDiffArtifact(
+    params: DiffExportRequest,
+  ): Promise<{ blob: Blob; filename: string; contentType: string }> {
+    const ext = params.format === "report_pdf" ? "pdf" : params.format;
+    const suffix = params.format === "report_pdf" ? "_raport_roznic" : "_roznice";
+    return downloadPostBlob("/api/diff/export", params, `scan2plan${suffix}.${ext}`);
   },
 };
 

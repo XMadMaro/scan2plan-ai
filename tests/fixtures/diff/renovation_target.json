@@ -1,0 +1,181 @@
+{
+  "schema_version": "1.1",
+  "project_id": "DIFF-DEMO-001",
+  "name": "Mieszkanie kamieniczne – projekt przebudowy",
+  "units": "m",
+  "state": "proposed",
+  "vertices": [
+    {"id": "v1", "x": 0.0, "y": 0.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v2", "x": 4.0, "y": 0.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v3", "x": 4.0, "y": 3.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v4", "x": 0.0, "y": 3.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v5", "x": 4.15, "y": 0.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v6", "x": 7.15, "y": 0.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v7", "x": 7.15, "y": 3.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v8", "x": 4.15, "y": 3.0, "source": "laser_measurement", "status": "measured"},
+    {"id": "v9", "x": 7.3, "y": 0.0, "source": "user_statement", "status": "estimated"},
+    {"id": "v10", "x": 9.3, "y": 0.0, "source": "user_statement", "status": "estimated"},
+    {"id": "v11", "x": 9.3, "y": 3.0, "source": "user_statement", "status": "estimated"},
+    {"id": "v12", "x": 7.3, "y": 3.0, "source": "user_statement", "status": "estimated"}
+  ],
+  "boundary_segments": [
+    {"id": "seg_s_south", "start_vertex_id": "v1", "end_vertex_id": "v2", "status": "measured"},
+    {"id": "seg_s_east", "start_vertex_id": "v2", "end_vertex_id": "v3", "status": "measured"},
+    {"id": "seg_s_north", "start_vertex_id": "v3", "end_vertex_id": "v4", "status": "measured"},
+    {"id": "seg_s_west", "start_vertex_id": "v4", "end_vertex_id": "v1", "status": "measured"},
+    {"id": "seg_k_south", "start_vertex_id": "v5", "end_vertex_id": "v6", "status": "measured"},
+    {"id": "seg_k_east", "start_vertex_id": "v6", "end_vertex_id": "v7", "status": "measured"},
+    {"id": "seg_k_north", "start_vertex_id": "v7", "end_vertex_id": "v8", "status": "measured"},
+    {"id": "seg_k_west", "start_vertex_id": "v8", "end_vertex_id": "v5", "status": "measured"},
+    {"id": "seg_g_south", "start_vertex_id": "v9", "end_vertex_id": "v10", "status": "estimated"},
+    {"id": "seg_g_east", "start_vertex_id": "v10", "end_vertex_id": "v11", "status": "estimated"},
+    {"id": "seg_g_north", "start_vertex_id": "v11", "end_vertex_id": "v12", "status": "estimated"},
+    {"id": "seg_g_west", "start_vertex_id": "v12", "end_vertex_id": "v9", "status": "estimated"}
+  ],
+  "rooms": [
+    {
+      "id": "room_salon",
+      "name": "Salon",
+      "vertex_ids": ["v1", "v2", "v3", "v4"],
+      "height_m": 2.9,
+      "height_source": "laser_measurement",
+      "height_status": "measured"
+    },
+    {
+      "id": "room_kuchnia",
+      "name": "Kuchnia",
+      "vertex_ids": ["v5", "v6", "v7", "v8"],
+      "height_m": 2.9,
+      "height_source": "laser_measurement",
+      "height_status": "measured"
+    },
+    {
+      "id": "room_gabinet",
+      "name": "Gabinet",
+      "vertex_ids": ["v9", "v10", "v11", "v12"],
+      "height_m": 2.9,
+      "height_source": "user_statement",
+      "height_status": "estimated"
+    }
+  ],
+  "walls": [
+    {
+      "id": "wall_partition",
+      "face_segment_ids": ["seg_s_east", "seg_k_west"],
+      "thickness_m": 0.15,
+      "structural_type": "partition",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_load_south_s",
+      "face_segment_ids": ["seg_s_south"],
+      "thickness_m": 0.4,
+      "structural_type": "load_bearing",
+      "source": "laser_measurement",
+      "status": "approved"
+    },
+    {
+      "id": "wall_ext_west_s",
+      "face_segment_ids": ["seg_s_west"],
+      "thickness_m": 0.4,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_ext_north_s",
+      "face_segment_ids": ["seg_s_north"],
+      "thickness_m": 0.4,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_ext_south_k",
+      "face_segment_ids": ["seg_k_south"],
+      "thickness_m": 0.4,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_new_k_g",
+      "face_segment_ids": ["seg_k_east", "seg_g_west"],
+      "thickness_m": 0.15,
+      "structural_type": "partition",
+      "source": "user_statement",
+      "status": "estimated"
+    },
+    {
+      "id": "wall_ext_north_k",
+      "face_segment_ids": ["seg_k_north"],
+      "thickness_m": 0.4,
+      "structural_type": "unknown",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "wall_new_ext_east_g",
+      "face_segment_ids": ["seg_g_east"],
+      "thickness_m": 0.4,
+      "structural_type": "unknown",
+      "source": "user_statement",
+      "status": "estimated"
+    }
+  ],
+  "openings": [
+    {
+      "id": "door_entry",
+      "opening_type": "door",
+      "segment_id": "seg_s_south",
+      "reference_vertex_id": "v1",
+      "distance_from_ref_m": 0.5,
+      "width_m": 0.9,
+      "height_m": 2.05,
+      "swing_direction": "inward_left",
+      "wall_id": "wall_load_south_s",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "door_new_terrace",
+      "opening_type": "door",
+      "segment_id": "seg_s_south",
+      "reference_vertex_id": "v1",
+      "distance_from_ref_m": 2.1,
+      "width_m": 1.2,
+      "height_m": 2.2,
+      "swing_direction": "outward_right",
+      "wall_id": "wall_load_south_s",
+      "source": "user_statement",
+      "status": "estimated"
+    },
+    {
+      "id": "window_salon",
+      "opening_type": "window",
+      "segment_id": "seg_s_north",
+      "reference_vertex_id": "v4",
+      "distance_from_ref_m": 1.0,
+      "width_m": 1.4,
+      "height_m": 1.5,
+      "sill_height_m": 0.85,
+      "wall_id": "wall_ext_north_s",
+      "source": "laser_measurement",
+      "status": "measured"
+    },
+    {
+      "id": "door_new_gabinet",
+      "opening_type": "door",
+      "segment_id": "seg_g_east",
+      "reference_vertex_id": "v10",
+      "distance_from_ref_m": 0.8,
+      "width_m": 0.9,
+      "height_m": 2.05,
+      "swing_direction": "inward_left",
+      "wall_id": "wall_new_ext_east_g",
+      "source": "user_statement",
+      "status": "estimated"
+    }
+  ]
+}
