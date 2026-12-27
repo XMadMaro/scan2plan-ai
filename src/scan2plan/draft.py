@@ -16,7 +16,7 @@ from typing import Annotated, Any
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, model_validator
 
 from scan2plan.calibration import CalibrationError, calibrate_from_points
-from scan2plan.geometry import GeometryError, calculate_apartment_metrics
+from scan2plan.geometry import calculate_apartment_metrics
 from scan2plan.models import (
     Apartment,
     ApartmentMetrics,

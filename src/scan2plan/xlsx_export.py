@@ -23,7 +23,6 @@ from typing import Any
 
 from scan2plan.documentation import (
     ELEMENT_KIND_LABELS_PL,
-    GEOMETRIC_AREA_NOTE,
     MISSING_VALUE_LABEL,
     OPENING_TYPE_LABELS_PL,
     SEVERITY_LABELS_PL,

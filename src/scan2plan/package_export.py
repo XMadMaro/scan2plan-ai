@@ -12,7 +12,6 @@ Safety guarantees:
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import stat
@@ -22,7 +21,7 @@ import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 

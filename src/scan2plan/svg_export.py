@@ -19,7 +19,7 @@ from PIL import Image, ImageOps
 
 from scan2plan.calibration import underlay_to_model
 from scan2plan.dxf_export import DRAFT_NOTICE, ExportBlockedError
-from scan2plan.dxf_import import DxfImportError, extract_dxf_segments
+from scan2plan.dxf_import import extract_dxf_segments
 from scan2plan.geometry import (
     build_room_polygon,
     build_wall_geometry,
@@ -30,7 +30,6 @@ from scan2plan.geometry import (
     format_pl_number,
     get_room_boundary_segments,
     map_segments_to_rooms,
-    resolve_door_hinge_and_latch,
 )
 from scan2plan.models import (
     Apartment,
