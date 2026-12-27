@@ -208,6 +208,36 @@ class EditSession:
             allowed_root=eff_allowed_root,
         )
 
+    def _cache_preview(self, operation: EditOperation, impact: EditImpactPreview) -> None:
+        if len(self._preview_cache) >= MAX_CACHED_PREVIEWS:
+            oldest_key = next(iter(self._preview_cache))
+            del self._preview_cache[oldest_key]
+        self._preview_cache[impact.preview_id] = _CachedPreview(
+            preview_id=impact.preview_id,
+            base_revision=self._revision,
+            operation=operation,
+            normalized_payload=_normalize_op_for_binding(operation),
+        )
+
+    def register_preview(
+        self,
+        operation: EditOperation,
+        impact: EditImpactPreview,
+    ) -> EditImpactPreview:
+        """Register an already-computed preview if it matches the current revision and operation."""
+        if impact.stale_revision or impact.base_revision != self._revision:
+            raise StaleRevisionError(
+                f"Podgląd '{impact.preview_id}' jest nieaktualny dla bieżącej rewizji {self._revision} "
+                f"(bazowa rewizja podglądu: {impact.base_revision})."
+            )
+        if impact.operation_type != operation.operation:
+            raise EditBlockedError(
+                f"Typ operacji w podglądzie ('{impact.operation_type}') nie odpowiada "
+                f"operacji ('{operation.operation}')."
+            )
+        self._cache_preview(operation, impact)
+        return impact
+
     def preview(
         self,
         operation: EditOperation,
@@ -224,15 +254,7 @@ class EditSession:
             allowed_root=self._allowed_root,
         )
         if not impact.stale_revision:
-            if len(self._preview_cache) >= MAX_CACHED_PREVIEWS:
-                oldest_key = next(iter(self._preview_cache))
-                del self._preview_cache[oldest_key]
-            self._preview_cache[impact.preview_id] = _CachedPreview(
-                preview_id=impact.preview_id,
-                base_revision=self._revision,
-                operation=operation,
-                normalized_payload=_normalize_op_for_binding(operation),
-            )
+            self._cache_preview(operation, impact)
         return impact
 
     def apply(

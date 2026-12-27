@@ -1,7 +1,8 @@
 # PROGRESS.md – Scan2Plan AI
 
 - **Aktualna wersja**: v0.4 – Interactive Editor (`ZATWIERDZONY`, `__version__="0.4.0"` — podetapy **004A–004D** ukończone i odebrane przez użytkownika)
-- **Aktualne zadanie**: `tasks/005-audio-and-ai.md` (v0.5 – Audio and AI) — **005A i 005B `ZATWIERDZONY`**, **005C `W TOKU`**, 005D nierozpoczęte
+- **Aktualne zadanie**: `tasks/005-audio-and-ai.md` (v0.5 – Audio and AI) — **005A, 005B i 005C `ZATWIERDZONY`**, **005D `W TOKU`**
+- **Status 005C**: `ZATWIERDZONY` (decyzja użytkownika 2026-12-27; `771 passed, 5 warnings`, audyt i re-audyt read-only `ZATWIERDZALNE`, `0 CRITICAL`/`0 HIGH`, wszystkie `MEDIUM #1–#5` i `LOW #1–#6` `CLOSED`)
 - **Status 005A i 005B**: `ZATWIERDZONY` (decyzja użytkownika 2026-12-27 po live testach: `gemini-3.5-flash-lite` `19/20 PASS`, `0 FAIL`, `0` wycieków wymyślonych wymiarów + `gemini-transcribe-1` na prawdziwym nagraniu `113,4 s` / `2,12 s` / `6/6` liczb zgodnych z dalmierzem; niezależny audyt/re-audyt `f19360f`: 9/9 uwag do kodu zamknięte; `742+ pytest` + `271` testów AI po `e557482`; lokalny Ollama i nagranie 8–10 min pozostają opcjonalne)
 - **Status v0.4**: ZATWIERDZONY (v0.4.0 — **`157 pytest` + `24 Vitest` + `tsc -b` + `vite build`** zielone; niezależne audyty/re-audyty read-only **004A `12/12`, 004B `17/17 + 2/2`, 004C `12/12 + #N1/#N2`, 004D `11/11 + 9/9` CLOSED**; przeglądarka live `0 błędów`)
 
@@ -168,6 +169,13 @@
 
 - **Weryfikacja live `gemini-transcribe-1` (2026-12-27, poza repo Git):** prawdziwy plik `.mp4` z telefonu (`126,4 MB`, `113,4 s`, `hevc 1280×720` + `aac 48 kHz stereo`) → `ffmpeg` odrzucił obraz (`-vn`), transkrypcja w `2,12 s`, `cyfry: tak`, **`6/6` liczb zgodnych z pomiarem laserowym (`0%` błędów liczbowych)**; 1 literówka w słowie branżowym potwierdza sens ręcznego przeglądu tekstu przed `propose`. Treść nagrania i transkrypcji pozostaje poza publicznym repo.
 
+## Sesja 2026-12-27 – TASK 005C (`ZATWIERDZONY`)
+- `src/scan2plan/workspace.py`: `RecordingSummary`, `TranscriptSummary`, `TranscriptWriteInProgressError` (`409` dla pustego pliku zarezerwowanego podczas równoczesnego zapisu — zamknięcie uwagi `LOW` z re-audytu `005B`), `list_recording_files()`, `save_recording_upload_tracked()` (limit 50 MB JSON base64, whitelist rozszerzeń, dedup SHA-256, zapis atomowy, symlinki zablokowane), `list_transcripts()` (pomija pliki 0 B i niezgodność `transcript_id` z nazwą pliku), `read_transcript()` (`FileNotFoundError` → `404`), `update_transcript_text()` (weryfikacja zgodności `transcript_id` i edycja samego pola `text` z zachowaniem pochodzenia).
+- `src/scan2plan/edit_history.py`: `EditSession._cache_preview()` + `register_preview()` — rejestracja już obliczonego `EditImpactPreview` (z weryfikacją `base_revision`, `stale_revision` i `operation_type`) bez podwójnego przeliczania geometrii/sceny.
+- `src/scan2plan/api.py`: +8 endpointów `/api/*` bez `python-multipart` i bez nowych zależności (`GET /api/recordings`, `POST /api/recordings/import` z `recording_lock`, `GET /api/transcripts`, `GET /api/transcripts/{id}`, `PUT /api/transcripts/{id}`, `POST /api/transcripts/transcribe` z `in_flight_transcripts` pod `transcript_flight_lock`, cache i kontrolą klucza przed dekodowaniem, `POST /api/sessions/{id}/ai/propose` na bieżącej rewizji `EditSession` poza lockiem na czas HTTP z wykrywaniem wyścigu `409 STALE_REVISION`, świeżym `rec.resolved_path.parent` i `register_preview()`, `POST /api/sessions/{id}/ai/preview` z `fallback_id` wyłącznie dla `note_typed_*`). `CORSMiddleware` rozszerzony o `PUT`, handler bazowy `LlmAdapterError` (`502`), `model.strip()`, `tuple` w DTO list, defensywna redakcja `GEMINI_API_KEY` w `_sanitize_error_message`.
+- Niezależny audyt i re-audyt read-only `005C`: `0 CRITICAL`, `0 HIGH`, wszystkie uwagi **`MEDIUM #1–#5` oraz `LOW #1–#6` `CLOSED`**, werdykt **`ZATWIERDZALNE`** (3 drobne uwagi nieblokujące zapisane w `tasks/005-audio-and-ai.md`).
+- Dowody `RED -> GREEN`: pierwotne `tests/test_ai_api.py` (`14 failed in 2.37s` → `14 passed` / `763 passed`); testy regresyjne po audycie (`7 failed, 15 passed in 9.99s` → `22 passed in 9.15s`); pełna regresja backendu **`771 passed, 5 warnings in 143.25s`** (`0 failed`, `0 skipped`); OpenAPI: `31` tras, `SHAPELY_LEAK: False`.
+
 ## Następny krok
-- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `origin/main` na `b140ea2`).
-- **005A i 005B: `ZATWIERDZONY`** (decyzja użytkownika 2026-12-27). W realizacji: **005C** (endpointy FastAPI audio/transkrypcji/propozycji powiązane z `EditSession.preview`). Opcjonalnie później: nagranie 8–10 min i próba z lokalnym Ollama.
+- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `origin/main` na `57f5d08`).
+- **005A, 005B i 005C: `ZATWIERDZONY`** (decyzja użytkownika 2026-12-27). W realizacji: **005D** (panel „Notatki głosowe / Asystent” w `BottomDock`), po którym wykonamy pełne testy (`pytest` + `tsc` + `Vitest` + `vite build` + weryfikacja w przeglądarce).

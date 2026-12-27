@@ -30,8 +30,12 @@ from scan2plan.validation import validate_apartment
 
 MAX_PROJECT_JSON_BYTES: int = 20 * 1024 * 1024  # 20 MB safety guard
 MAX_UNDERLAY_UPLOAD_BYTES: int = 25 * 1024 * 1024  # 25 MB safety guard
+MAX_RECORDING_UPLOAD_BYTES: int = 50 * 1024 * 1024  # 50 MB safety guard for JSON base64 upload
 MAX_TRANSCRIPT_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
 ALLOWED_UNDERLAY_EXTENSIONS: frozenset[str] = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".dxf"})
+ALLOWED_RECORDING_EXTENSIONS: frozenset[str] = frozenset(
+    {".m4a", ".mp3", ".wav", ".ogg", ".opus", ".flac", ".aac", ".amr", ".webm", ".mp4", ".mov", ".mkv", ".3gp"}
+)
 _SAFE_UNDERLAY_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _SAFE_TRANSCRIPT_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _IGNORED_DIR_NAMES = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"})
@@ -55,6 +59,13 @@ class WorkspaceConflictError(WorkspaceError):
     """Raised on accidental overwrite or external on-disk file modification conflict."""
 
 
+class TranscriptWriteInProgressError(WorkspaceConflictError):
+    """Raised when reading a transcript file that is currently being created atomically."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("TRANSCRIPT_WRITE_IN_PROGRESS", message)
+
+
 class WorkspaceNotFoundError(FileNotFoundError):
     """Raised when a requested project or asset does not exist inside the workspace."""
 
@@ -71,6 +82,32 @@ class UnderlayFileSummary(BaseModel):
     relative_path: str
     filename: str
     extension: str
+    size_bytes: int
+    modified_at_utc: str
+
+
+class RecordingSummary(BaseModel):
+    """Metadata summary of an audio/video recording file inside the workspace."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    relative_path: str
+    filename: str
+    extension: str
+    size_bytes: int
+    modified_at_utc: str
+
+
+class TranscriptSummary(BaseModel):
+    """Metadata summary of a saved voice-note transcript inside the workspace."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    transcript_id: str
+    relative_path: str
+    origin: str
+    language: str
+    preview_text: str
     size_bytes: int
     modified_at_utc: str
 
@@ -824,16 +861,201 @@ class WorkspaceStore:
             f"transcripts/{transcript_id}.json", require_json=True, forbid_final_symlink=True
         )
 
+    def list_recording_files(self) -> list[RecordingSummary]:
+        """List audio/video recordings strictly inside workspace without following symlinks."""
+        results: list[RecordingSummary] = []
+        for dirpath, dirnames, filenames in os.walk(self._root, followlinks=False):
+            current_dir = Path(dirpath)
+            pruned: list[str] = []
+            for dname in sorted(dirnames):
+                if dname in _IGNORED_DIR_NAMES or dname.startswith("."):
+                    continue
+                if (current_dir / dname).is_symlink():
+                    continue
+                pruned.append(dname)
+            dirnames[:] = pruned
+
+            for fname in sorted(filenames):
+                if fname.startswith("."):
+                    continue
+                ext = Path(fname).suffix.lower()
+                if ext not in ALLOWED_RECORDING_EXTENSIONS:
+                    continue
+                fpath = current_dir / fname
+                if fpath.is_symlink():
+                    continue
+                try:
+                    st = fpath.stat()
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                results.append(
+                    RecordingSummary(
+                        relative_path=self.to_relative_posix(fpath),
+                        filename=fname,
+                        extension=ext.lstrip("."),
+                        size_bytes=st.st_size,
+                        modified_at_utc=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+                    )
+                )
+        results.sort(key=lambda item: item.relative_path)
+        return results
+
+    def save_recording_upload_tracked(
+        self,
+        raw_filename: str,
+        payload_bytes: bytes,
+        *,
+        subdir: str = "recordings",
+    ) -> tuple[Path, bool]:
+        """Atomically save a recording upload strictly inside `workspace/<subdir>/`."""
+        cleaned = _reject_unsafe_raw_string(raw_filename, "nazwa pliku nagrania")
+        if "/" in cleaned or "\\" in cleaned or ".." in cleaned or ":" in cleaned:
+            raise WorkspaceSecurityError(
+                "PATH_TRAVERSAL",
+                "Nazwa przesyłanego pliku nagrania nie może zawierać ścieżek ani '..'.",
+            )
+        ext = Path(cleaned).suffix.lower()
+        if ext not in ALLOWED_RECORDING_EXTENSIONS:
+            raise WorkspaceError(
+                "RECORDING_UNSUPPORTED_FORMAT",
+                f"Nieobsługiwany format nagrania '{ext or '(brak)'}'. "
+                "Dozwolone: M4A, MP3, WAV, OGG/Opus, FLAC, AAC, AMR, WebM, MP4, MOV, MKV, 3GP.",
+            )
+        if not payload_bytes:
+            raise WorkspaceError("RECORDING_EMPTY_FILE", "Przesłany plik nagrania jest pusty.")
+        if len(payload_bytes) > MAX_RECORDING_UPLOAD_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Plik nagrania przekracza maksymalny limit przesyłania przez API "
+                f"({MAX_RECORDING_UPLOAD_BYTES // (1024 * 1024)} MB). "
+                "Większy plik umieść w katalogu roboczym i zaimportuj przez ścieżkę.",
+            )
+
+        stem = _SAFE_UNDERLAY_NAME_RE.sub("_", Path(cleaned).stem).strip("._") or "recording"
+        safe_stem = stem[:80]
+        full_sha = hashlib.sha256(payload_bytes).hexdigest()
+        safe_name = f"{safe_stem}_{full_sha[:8]}{ext}"
+        target = self.resolve_workspace_path(
+            f"{subdir}/{safe_name}", require_json=False, forbid_final_symlink=True
+        )
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except FileExistsError as exc:
+            raise WorkspaceSecurityError(
+                "INVALID_FILE_TYPE",
+                "Katalog docelowy na nagrania w przestrzeni roboczej jest zwykłym plikiem.",
+            ) from exc
+        except OSError as exc:
+            raise WorkspaceError(
+                "IO_ERROR",
+                "Nie udało się utworzyć katalogu na nagrania w przestrzeni roboczej.",
+            ) from exc
+        _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+
+        if target.exists():
+            try:
+                if target.is_file() and compute_file_sha256(target) == full_sha:
+                    return target, False
+            except OSError:
+                pass
+            target = self.resolve_workspace_path(
+                f"{subdir}/{safe_stem}_{full_sha[:12]}{ext}",
+                require_json=False,
+                forbid_final_symlink=True,
+            )
+
+        _write_atomic(
+            target,
+            payload_bytes,
+            "Nie udało się bezpiecznie zapisać pliku nagrania w katalogu roboczym.",
+        )
+        return target, True
+
+    def list_transcripts(self) -> list[TranscriptSummary]:
+        """List saved transcripts inside `workspace/transcripts/`, skipping 0-byte reserved files."""
+        tdir = self._root / "transcripts"
+        if not tdir.exists() or tdir.is_symlink() or not tdir.is_dir():
+            return []
+        _check_no_symlink_escape(self._root, tdir)
+        results: list[TranscriptSummary] = []
+        for fpath in sorted(tdir.iterdir()):
+            if fpath.name.startswith(".") or fpath.suffix.lower() != ".json" or fpath.is_symlink():
+                continue
+            try:
+                st = fpath.stat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode) or st.st_size == 0 or st.st_size > MAX_TRANSCRIPT_JSON_BYTES:
+                continue
+            try:
+                transcript = FieldNoteTranscript.model_validate_json(fpath.read_bytes())
+            except (OSError, ValidationError):
+                continue
+            if transcript.transcript_id != fpath.stem:
+                continue
+            preview = " ".join(transcript.text.split())
+            if len(preview) > 160:
+                preview = preview[:157] + "..."
+            results.append(
+                TranscriptSummary(
+                    transcript_id=transcript.transcript_id,
+                    relative_path=self.to_relative_posix(fpath),
+                    origin=transcript.origin,
+                    language=transcript.language,
+                    preview_text=preview,
+                    size_bytes=st.st_size,
+                    modified_at_utc=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+                )
+            )
+        results.sort(key=lambda item: item.modified_at_utc, reverse=True)
+        return results
+
     def read_transcript(self, rel_path: str) -> FieldNoteTranscript:
         """Read a transcript, including one corrected by hand."""
         path = self.resolve_workspace_path(rel_path, require_json=True, must_exist=True)
         try:
-            if path.stat().st_size > MAX_TRANSCRIPT_JSON_BYTES:
+            st = path.stat()
+            if st.st_size == 0:
+                raise TranscriptWriteInProgressError(
+                    "Transkrypcja jest właśnie zapisywana. Spróbuj ponownie za chwilę."
+                )
+            if st.st_size > MAX_TRANSCRIPT_JSON_BYTES:
                 raise WorkspaceSecurityError("FILE_TOO_LARGE", "Plik transkrypcji jest zbyt duży.")
             return FieldNoteTranscript.model_validate_json(path.read_bytes())
+        except FileNotFoundError as exc:
+            raise WorkspaceNotFoundError(
+                f"Nie znaleziono pliku transkrypcji '{rel_path}' w katalogu roboczym."
+            ) from exc
         except OSError as exc:
             raise WorkspaceError("IO_ERROR", "Nie udało się odczytać pliku transkrypcji.") from exc
         except ValidationError as exc:
             raise WorkspaceError(
                 "INVALID_TRANSCRIPT_JSON", "Wskazany plik nie jest poprawną transkrypcją notatki."
             ) from exc
+
+    def update_transcript_text(self, transcript_id: str, new_text: str) -> tuple[Path, FieldNoteTranscript]:
+        """Atomically update only the editable text of an existing transcript, preserving provenance."""
+        target = self.transcript_path(transcript_id)
+        if not target.exists():
+            raise WorkspaceNotFoundError(
+                f"Nie znaleziono transkrypcji '{transcript_id}' w katalogu roboczym."
+            )
+        existing = self.read_transcript(self.to_relative_posix(target))
+        if existing.transcript_id != transcript_id:
+            raise WorkspaceError(
+                "INVALID_TRANSCRIPT_JSON",
+                "Identyfikator wewnątrz pliku transkrypcji nie zgadza się z nazwą pliku.",
+            )
+        try:
+            updated = FieldNoteTranscript.model_validate({**existing.model_dump(), "text": new_text})
+        except ValidationError as exc:
+            raise WorkspaceError(
+                "INVALID_TRANSCRIPT_TEXT",
+                "Treść transkrypcji jest pusta, zbyt długa lub niepoprawna.",
+            ) from exc
+        payload_bytes = (updated.model_dump_json(indent=2) + "\n").encode("utf-8")
+        _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+        _write_atomic(target, payload_bytes, "Nie udało się zapisać poprawionej transkrypcji.")
+        return target, updated

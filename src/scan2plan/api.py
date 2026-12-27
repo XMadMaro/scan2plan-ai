@@ -17,12 +17,13 @@ import base64
 import binascii
 import io
 import math
+import os
 import re
 import stat
 import tempfile
 import threading
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
@@ -36,6 +37,24 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from scan2plan.ai_proposals import (
+    MAX_TRANSCRIPT_CHARS,
+    AiProposal,
+    AiProposalError,
+    EvaluatedProposalBatch,
+    FieldNoteTranscript,
+    ProposalAssessment,
+    ProposalStatus,
+    evaluate_proposal_batch,
+    preview_ai_proposal,
+)
+from scan2plan.audio import (
+    FfmpegMissingError,
+    RecordingError,
+    Transcriber,
+    prepare_recording,
+    transcript_id_for,
+)
 from scan2plan.calibration import CalibrationError
 from scan2plan.draft import (
     DraftApartmentPreviewResponse,
@@ -65,7 +84,27 @@ from scan2plan.edit_operations import (
     StaleRevisionError,
     parse_edit_operation,
 )
+from scan2plan.gemini_adapter import (
+    DEFAULT_PROPOSAL_MODEL,
+    DEFAULT_TRANSCRIPTION_MODEL,
+    GeminiKeyError,
+    GeminiLimitError,
+    GeminiProposalExtractor,
+    GeminiTranscriber,
+)
 from scan2plan.geometry import GeometryError, calculate_apartment_metrics
+from scan2plan.llm_adapter import (
+    DEFAULT_OLLAMA_URL,
+    LlmAdapterError,
+    LlmModelNotFoundError,
+    LlmResponseError,
+    LlmTimeoutError,
+    LlmUnavailableError,
+    NonLocalLlmError,
+    OllamaProposalExtractor,
+    ProposalExtractor,
+    build_context_summary,
+)
 from scan2plan.models import (
     Apartment,
     ApartmentMetrics,
@@ -96,8 +135,12 @@ from scan2plan.underlay_import import (
 from scan2plan.validation import validate_apartment
 from scan2plan.vectorization import VectorizationError, VectorizationInput
 from scan2plan.workspace import (
+    MAX_RECORDING_UPLOAD_BYTES,
     MAX_UNDERLAY_UPLOAD_BYTES,
     ProjectSummary,
+    RecordingSummary,
+    TranscriptSummary,
+    TranscriptWriteInProgressError,
     UnderlayFileSummary,
     WorkspaceConflictError,
     WorkspaceError,
@@ -520,47 +563,179 @@ class CalibrateUnderlayResponse(BaseModel):
     underlay: UnderlayReference
 
 
+class RecordingListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    recordings: tuple[RecordingSummary, ...]
+
+
+class ImportRecordingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    relative_path: str | None = None
+    filename: str | None = None
+    data_base64: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_source_choice(self) -> ImportRecordingRequest:
+        has_path = self.relative_path is not None and bool(self.relative_path.strip())
+        has_upload = self.filename is not None or self.data_base64 is not None
+        if has_path == has_upload:
+            raise ValueError(
+                "Podaj albo istniejącą ścieżkę 'relative_path' w katalogu roboczym, "
+                "albo parę 'filename' + 'data_base64' (dokładnie jedno źródło)."
+            )
+        if has_upload and (
+            not self.filename
+            or not self.filename.strip()
+            or self.data_base64 is None
+            or not self.data_base64.strip()
+        ):
+            raise ValueError("Przy przesyłaniu pliku wymagane są oba pola: 'filename' i 'data_base64'.")
+        return self
+
+
+class ImportRecordingResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    relative_path: str
+    transcript_id: str
+    duration_s: float
+    origin: Literal["audio", "video"]
+    warnings: tuple[str, ...] = ()
+    has_existing_transcript: bool
+
+
+class TranscriptListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    transcripts: tuple[TranscriptSummary, ...]
+
+
+class TranscribeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    relative_path: NonBlankStr
+    provider: Literal["gemini"] = "gemini"
+    model: str | None = None
+
+
+class TranscribeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    transcript: FieldNoteTranscript
+    relative_path: str
+    cached: bool
+    duration_s: float
+    warnings: tuple[str, ...] = ()
+
+
+class UpdateTranscriptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    text: NonBlankStr = Field(max_length=MAX_TRANSCRIPT_CHARS)
+
+
+class AiProposeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    provider: Literal["gemini", "ollama"] = "gemini"
+    model: str | None = None
+    ollama_url: str = DEFAULT_OLLAMA_URL
+    transcript_id: str | None = None
+    text: str | None = Field(default=None, max_length=MAX_TRANSCRIPT_CHARS)
+    selected_element_id: str | None = None
+    include_proposed_scene: bool = True
+
+    @model_validator(mode="after")
+    def _validate_note_source(self) -> AiProposeRequest:
+        has_id = self.transcript_id is not None and bool(self.transcript_id.strip())
+        has_text = self.text is not None
+        if has_id == has_text:
+            raise ValueError("Podaj dokładnie jedno źródło notatki: 'transcript_id' albo 'text'.")
+        if has_text and (self.text is None or not self.text.strip()):
+            raise ValueError("Treść notatki w polu 'text' nie może być pusta.")
+        return self
+
+
+class AiProposeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    session_id: str
+    base_revision: int
+    batch: EvaluatedProposalBatch
+    session_summary: SessionStateSummary
+
+
+class AiPreviewProposalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    proposal: AiProposal
+    transcript_id: str | None = None
+    text: str | None = Field(default=None, max_length=MAX_TRANSCRIPT_CHARS)
+    include_proposed_scene: bool = True
+
+    @model_validator(mode="after")
+    def _validate_note_source(self) -> AiPreviewProposalRequest:
+        has_id = self.transcript_id is not None and bool(self.transcript_id.strip())
+        has_text = self.text is not None
+        if has_id == has_text:
+            raise ValueError("Podaj dokładnie jedno źródło notatki: 'transcript_id' albo 'text'.")
+        if has_text and (self.text is None or not self.text.strip()):
+            raise ValueError("Treść notatki w polu 'text' nie może być pusta.")
+        return self
+
+
 def _sanitize_error_message(message: str, workspace_root: Path) -> str:
-    """Strip host workspace root and temp paths from error messages returned over HTTP."""
+    """Strip host workspace root, temp paths, and any configured API key from HTTP errors."""
     cleaned = message.replace(str(workspace_root), "<workspace>")
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if api_key:
+        cleaned = cleaned.replace(api_key, "<redacted>")
     return re.sub(r"/(?:tmp|var/tmp|home)/[^\s'\"]+", "<path>", cleaned)
 
 
-def _decode_base64_upload(raw_b64: str) -> bytes:
-    """Strictly decode a base64 upload while enforcing MAX_UNDERLAY_UPLOAD_BYTES before decode."""
-    max_encoded_len = ((MAX_UNDERLAY_UPLOAD_BYTES + 2) // 3) * 4
+def _decode_base64_upload(
+    raw_b64: str,
+    *,
+    max_bytes: int = MAX_UNDERLAY_UPLOAD_BYTES,
+    label: str = "podkładu",
+    code_prefix: str = "UNDERLAY",
+) -> bytes:
+    """Strictly decode a base64 upload while enforcing `max_bytes` before decode."""
+    max_encoded_len = ((max_bytes + 2) // 3) * 4
     # Cheap pre-check BEFORE regex compaction so whitespace padding cannot force big allocations.
     if len(raw_b64) > max_encoded_len * 2:
         raise WorkspaceSecurityError(
             "FILE_TOO_LARGE",
-            f"Plik podkładu przekracza maksymalny limit rozmiaru ({MAX_UNDERLAY_UPLOAD_BYTES // (1024 * 1024)} MB).",
+            f"Plik {label} przekracza maksymalny limit rozmiaru ({max_bytes // (1024 * 1024)} MB).",
         )
     compact = re.sub(r"\s+", "", raw_b64)
     if not compact:
-        raise WorkspaceError("UNDERLAY_EMPTY_FILE", "Przesłany plik podkładu jest pusty.")
+        raise WorkspaceError(f"{code_prefix}_EMPTY_FILE", f"Przesłany plik {label} jest pusty.")
     if compact.lower().startswith("data:") or "," in compact:
         raise WorkspaceError(
-            "UNDERLAY_INVALID_BASE64",
+            f"{code_prefix}_INVALID_BASE64",
             "Pole 'data_base64' musi zawierać czysty ciąg base64 (bez prefiksu data:).",
         )
     if len(compact) > max_encoded_len:
         raise WorkspaceSecurityError(
             "FILE_TOO_LARGE",
-            f"Plik podkładu przekracza maksymalny limit rozmiaru ({MAX_UNDERLAY_UPLOAD_BYTES // (1024 * 1024)} MB).",
+            f"Plik {label} przekracza maksymalny limit rozmiaru ({max_bytes // (1024 * 1024)} MB).",
         )
     try:
         decoded = base64.b64decode(compact, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise WorkspaceError(
-            "UNDERLAY_INVALID_BASE64",
-            "Nieprawidłowe kodowanie base64 przesłanego pliku podkładu.",
+            f"{code_prefix}_INVALID_BASE64",
+            f"Nieprawidłowe kodowanie base64 przesłanego pliku {label}.",
         ) from exc
     if not decoded:
-        raise WorkspaceError("UNDERLAY_EMPTY_FILE", "Przesłany plik podkładu jest pusty.")
-    if len(decoded) > MAX_UNDERLAY_UPLOAD_BYTES:
+        raise WorkspaceError(f"{code_prefix}_EMPTY_FILE", f"Przesłany plik {label} jest pusty.")
+    if len(decoded) > max_bytes:
         raise WorkspaceSecurityError(
             "FILE_TOO_LARGE",
-            f"Plik podkładu przekracza maksymalny limit rozmiaru ({MAX_UNDERLAY_UPLOAD_BYTES // (1024 * 1024)} MB).",
+            f"Plik {label} przekracza maksymalny limit rozmiaru ({max_bytes // (1024 * 1024)} MB).",
         )
     return decoded
 
@@ -826,6 +1001,8 @@ def create_app(
     allowed_origins: Sequence[str] | None = None,
     frontend_dist: Path | None = None,
     max_sessions: int = 32,
+    transcriber_factory: Callable[[str | None], Transcriber] | None = None,
+    extractor_factory: Callable[[str, str | None, str | None], ProposalExtractor] | None = None,
 ) -> FastAPI:
     """Create the local FastAPI backend bound strictly to `workspace`."""
     from scan2plan import __version__
@@ -859,13 +1036,16 @@ def create_app(
         CORSMiddleware,
         allow_origins=list(origins),
         allow_credentials=False,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Scan2Plan-Client"],
     )
     app.add_middleware(_LocalSecurityMiddleware, allowed_origins=origins_set)
 
     lock = threading.RLock()
     underlay_lock = threading.Lock()
+    recording_lock = threading.Lock()
+    transcript_flight_lock = threading.Lock()
+    in_flight_transcripts: set[str] = set()
     sessions: dict[str, _SessionRecord] = {}
 
     def _get_session_or_404(session_id: str) -> _SessionRecord:
@@ -1032,6 +1212,50 @@ def create_app(
             "VECTORIZATION_ERROR",
             _sanitize_error_message(str(exc), store.root),
         )
+
+    @app.exception_handler(FfmpegMissingError)
+    async def _handle_ffmpeg_missing(_request: Request, exc: FfmpegMissingError) -> JSONResponse:
+        return _error_json(422, "FFMPEG_MISSING", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(RecordingError)
+    async def _handle_recording_error(_request: Request, exc: RecordingError) -> JSONResponse:
+        return _error_json(422, "RECORDING_ERROR", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(AiProposalError)
+    async def _handle_ai_proposal_error(_request: Request, exc: AiProposalError) -> JSONResponse:
+        return _error_json(422, "AI_PROPOSAL_ERROR", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(GeminiKeyError)
+    async def _handle_gemini_key(_request: Request, exc: GeminiKeyError) -> JSONResponse:
+        return _error_json(401, "GEMINI_KEY_ERROR", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(GeminiLimitError)
+    async def _handle_gemini_limit(_request: Request, exc: GeminiLimitError) -> JSONResponse:
+        return _error_json(429, "GEMINI_LIMIT_ERROR", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(NonLocalLlmError)
+    async def _handle_non_local_llm(_request: Request, exc: NonLocalLlmError) -> JSONResponse:
+        return _error_json(403, "NON_LOCAL_LLM_FORBIDDEN", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(LlmUnavailableError)
+    async def _handle_llm_unavailable(_request: Request, exc: LlmUnavailableError) -> JSONResponse:
+        return _error_json(503, "LLM_UNAVAILABLE", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(LlmTimeoutError)
+    async def _handle_llm_timeout(_request: Request, exc: LlmTimeoutError) -> JSONResponse:
+        return _error_json(504, "LLM_TIMEOUT", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(LlmModelNotFoundError)
+    async def _handle_llm_model_missing(_request: Request, exc: LlmModelNotFoundError) -> JSONResponse:
+        return _error_json(404, "LLM_MODEL_NOT_FOUND", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(LlmResponseError)
+    async def _handle_llm_response(_request: Request, exc: LlmResponseError) -> JSONResponse:
+        return _error_json(502, "LLM_RESPONSE_ERROR", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(LlmAdapterError)
+    async def _handle_llm_adapter(_request: Request, exc: LlmAdapterError) -> JSONResponse:
+        return _error_json(502, "LLM_ADAPTER_ERROR", _sanitize_error_message(str(exc), store.root))
 
     @app.exception_handler(ValueError)
     async def _handle_value_error(_request: Request, exc: ValueError) -> JSONResponse:
@@ -1532,6 +1756,258 @@ def create_app(
 
         png_bytes = _render_safe_png_bytes(asset_path)
         return Response(content=png_bytes, media_type="image/png")
+
+    # -----------------------------------------------------------------------
+    # Recordings, Transcripts & AI Proposals (v0.5 – TASK 005C)
+    # -----------------------------------------------------------------------
+
+    def _make_transcriber(model: str | None) -> Transcriber:
+        clean_model = model.strip() or None if model is not None else None
+        if transcriber_factory is not None:
+            return transcriber_factory(clean_model)
+        return GeminiTranscriber(clean_model or DEFAULT_TRANSCRIPTION_MODEL)
+
+    def _make_extractor(provider: str, model: str | None, ollama_url: str | None) -> ProposalExtractor:
+        clean_model = model.strip() or None if model is not None else None
+        if extractor_factory is not None:
+            return extractor_factory(provider, clean_model, ollama_url)
+        if provider == "gemini":
+            return GeminiProposalExtractor(clean_model or DEFAULT_PROPOSAL_MODEL)
+        if clean_model is None:
+            raise ValueError("Dla lokalnego dostawcy Ollama podaj nazwę modelu w polu 'model'.")
+        return OllamaProposalExtractor(clean_model, base_url=ollama_url or DEFAULT_OLLAMA_URL)
+
+    def _resolve_transcript_input(
+        transcript_id: str | None,
+        text: str | None,
+        *,
+        fallback_id: str | None = None,
+    ) -> FieldNoteTranscript:
+        if transcript_id is not None and transcript_id.strip():
+            tpath = store.transcript_path(transcript_id.strip())
+            if not tpath.exists():
+                raise WorkspaceNotFoundError(
+                    f"Nie znaleziono transkrypcji '{transcript_id.strip()}' w katalogu roboczym."
+                )
+            return store.read_transcript(store.to_relative_posix(tpath))
+        assert text is not None
+        return FieldNoteTranscript(
+            transcript_id=fallback_id or f"note_typed_{uuid.uuid4().hex[:12]}",
+            text=text,
+            origin="typed_text",
+        )
+
+    @app.get("/api/recordings", response_model=RecordingListResponse)
+    def list_recordings() -> RecordingListResponse:
+        return RecordingListResponse(recordings=tuple(store.list_recording_files()))
+
+    @app.post("/api/recordings/import", response_model=ImportRecordingResponse)
+    def import_recording_endpoint(req: ImportRecordingRequest) -> ImportRecordingResponse:
+        decoded: bytes | None = None
+        if req.relative_path is None or not req.relative_path.strip():
+            assert req.filename is not None and req.data_base64 is not None
+            decoded = _decode_base64_upload(
+                req.data_base64,
+                max_bytes=MAX_RECORDING_UPLOAD_BYTES,
+                label="nagrania",
+                code_prefix="RECORDING",
+            )
+
+        with recording_lock:
+            upload_created = False
+            src_path: Path | None = None
+            if req.relative_path is not None and req.relative_path.strip():
+                rel_path = store.to_relative_posix(
+                    store.resolve_workspace_path(req.relative_path, require_json=False, must_exist=True)
+                )
+            else:
+                assert req.filename is not None and decoded is not None
+                src_path, upload_created = store.save_recording_upload_tracked(req.filename, decoded)
+                rel_path = store.to_relative_posix(src_path)
+
+            try:
+                recording = prepare_recording(store, rel_path)
+                tid = transcript_id_for(recording)
+                existing = store.transcript_path(tid).exists()
+            except BaseException:
+                if upload_created and src_path is not None:
+                    try:
+                        src_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                raise
+
+        return ImportRecordingResponse(
+            relative_path=rel_path,
+            transcript_id=tid,
+            duration_s=round(recording.duration_s, 2),
+            origin=recording.origin,
+            warnings=recording.warnings,
+            has_existing_transcript=existing,
+        )
+
+    @app.get("/api/transcripts", response_model=TranscriptListResponse)
+    def list_transcripts_endpoint() -> TranscriptListResponse:
+        return TranscriptListResponse(transcripts=tuple(store.list_transcripts()))
+
+    @app.get("/api/transcripts/{transcript_id}", response_model=FieldNoteTranscript)
+    def get_transcript_endpoint(transcript_id: str) -> FieldNoteTranscript:
+        tpath = store.transcript_path(transcript_id)
+        if not tpath.exists():
+            raise WorkspaceNotFoundError(
+                f"Nie znaleziono transkrypcji '{transcript_id}' w katalogu roboczym."
+            )
+        return store.read_transcript(store.to_relative_posix(tpath))
+
+    @app.put("/api/transcripts/{transcript_id}", response_model=FieldNoteTranscript)
+    def update_transcript_endpoint(
+        transcript_id: str, req: UpdateTranscriptRequest
+    ) -> FieldNoteTranscript:
+        _, updated = store.update_transcript_text(transcript_id, req.text)
+        return updated
+
+    @app.post("/api/transcripts/transcribe", response_model=TranscribeResponse)
+    def transcribe_endpoint(req: TranscribeRequest) -> TranscribeResponse:
+        # Validate provider/API key BEFORE touching or decoding the recording (same order as CLI 005B).
+        transcriber = _make_transcriber(req.model)
+        recording = prepare_recording(store, req.relative_path)
+        tid = transcript_id_for(recording)
+        tpath = store.transcript_path(tid)
+        rel_tpath = store.to_relative_posix(tpath)
+        with transcript_flight_lock:
+            if tid in in_flight_transcripts:
+                raise TranscriptWriteInProgressError(
+                    "Transkrypcja tego nagrania jest już w trakcie wykonywania. Poczekaj na jej zakończenie."
+                )
+            if tpath.exists():
+                cached_hit = True
+            else:
+                cached_hit = False
+                in_flight_transcripts.add(tid)
+        if cached_hit:
+            existing = store.read_transcript(rel_tpath)
+            return TranscribeResponse(
+                transcript=existing,
+                relative_path=rel_tpath,
+                cached=True,
+                duration_s=round(recording.duration_s, 2),
+                warnings=recording.warnings,
+            )
+        try:
+            transcript = transcriber.transcribe(recording)
+            saved = store.write_transcript(transcript)
+        finally:
+            with transcript_flight_lock:
+                in_flight_transcripts.discard(tid)
+        return TranscribeResponse(
+            transcript=transcript,
+            relative_path=store.to_relative_posix(saved),
+            cached=False,
+            duration_s=round(recording.duration_s, 2),
+            warnings=recording.warnings,
+        )
+
+    @app.post("/api/sessions/{session_id}/ai/propose", response_model=AiProposeResponse)
+    def ai_propose_endpoint(session_id: str, req: AiProposeRequest) -> AiProposeResponse:
+        with lock:
+            rec = _get_session_or_404(session_id)
+            apartment_snapshot = rec.edit_session.apartment
+            base_revision = rec.edit_session.current_revision
+            report = validate_apartment(apartment_snapshot)
+            if not report.is_valid:
+                raise ModelValidationBlockedError(
+                    report,
+                    "Model zawiera błędy walidacji – popraw je przed wysłaniem notatki do AI.",
+                )
+            context = build_context_summary(apartment_snapshot, selected_element_id=req.selected_element_id)
+
+        transcript = _resolve_transcript_input(req.transcript_id, req.text)
+        extractor = _make_extractor(req.provider, req.model, req.ollama_url)
+        batch = extractor.extract(transcript, context)
+
+        with lock:
+            rec = _get_session_or_404(session_id)
+            if rec.edit_session.current_revision != base_revision:
+                raise StaleRevisionError(
+                    f"Model zmienił się w trakcie analizy notatki (oczekiwano rewizji {base_revision}, "
+                    f"bieżąca to {rec.edit_session.current_revision}). Ponów generowanie propozycji."
+                )
+            evaluated = evaluate_proposal_batch(
+                rec.edit_session.apartment,
+                batch,
+                transcript,
+                base_revision=base_revision,
+                include_proposed_scene=req.include_proposed_scene,
+                underlay_base_dir=rec.resolved_path.parent,
+                allowed_root=store.root,
+            )
+            bound_assessments: list[ProposalAssessment] = []
+            for assessment in evaluated.assessments:
+                op = assessment.proposal.proposed_operation
+                if assessment.proposal.status is ProposalStatus.READY_FOR_PREVIEW and op is not None:
+                    # Register the already-computed preview_id directly without recomputing geometry/scene.
+                    bound_preview = (
+                        rec.edit_session.register_preview(op, assessment.preview)
+                        if assessment.preview is not None
+                        else rec.edit_session.preview(
+                            op, include_proposed_scene=req.include_proposed_scene
+                        )
+                    )
+                    bound_assessments.append(
+                        ProposalAssessment(
+                            proposal=assessment.proposal,
+                            preview=bound_preview,
+                            can_apply=bound_preview.can_apply,
+                        )
+                    )
+                else:
+                    bound_assessments.append(assessment)
+            bound_batch = evaluated.model_copy(update={"assessments": tuple(bound_assessments)})
+            return AiProposeResponse(
+                session_id=session_id,
+                base_revision=base_revision,
+                batch=bound_batch,
+                session_summary=rec.edit_session.summary(),
+            )
+
+    @app.post("/api/sessions/{session_id}/ai/preview", response_model=ProposalAssessment)
+    def ai_preview_endpoint(session_id: str, req: AiPreviewProposalRequest) -> ProposalAssessment:
+        fallback_id = (
+            req.proposal.source_transcript_id
+            if req.proposal.source_transcript_id.startswith("note_typed_")
+            else None
+        )
+        transcript = _resolve_transcript_input(
+            req.transcript_id,
+            req.text,
+            fallback_id=fallback_id,
+        )
+        with lock:
+            rec = _get_session_or_404(session_id)
+            assessment = preview_ai_proposal(
+                rec.edit_session.apartment,
+                req.proposal,
+                transcript,
+                current_revision=rec.edit_session.current_revision,
+                include_proposed_scene=req.include_proposed_scene,
+                underlay_base_dir=rec.resolved_path.parent,
+                allowed_root=store.root,
+            )
+            op = assessment.proposal.proposed_operation
+            if assessment.proposal.status is ProposalStatus.READY_FOR_PREVIEW and op is not None:
+                bound_preview = (
+                    rec.edit_session.register_preview(op, assessment.preview)
+                    if assessment.preview is not None
+                    else rec.edit_session.preview(
+                        op, include_proposed_scene=req.include_proposed_scene
+                    )
+                )
+                return ProposalAssessment(
+                    proposal=assessment.proposal,
+                    preview=bound_preview,
+                    can_apply=bound_preview.can_apply,
+                )
+            return assessment
 
     # Optional static frontend SPA serving (for 004C built bundle; never shadows /api/*)
     if dist_root is not None:

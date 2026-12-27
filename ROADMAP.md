@@ -33,8 +33,8 @@ Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — uko�
 ## v0.5 – Audio and AI `[W TOKU]`
 - **005A `[ZATWIERDZONY]`**: kontrakty i walidator propozycji AI, adapter Ollama tylko przez loopback (`tasks/005-audio-and-ai.md`).
 - **005B `[ZATWIERDZONY]`**: odczyt nagrań (`ffmpeg`), opcjonalne Gemini z własnym kluczem (domyślnie wyłączone), polecenia `transcribe` i `propose`; zweryfikowane na żywo (`gemini-3.5-flash-lite` `19/19` odpowiedzianych, `gemini-transcribe-1` `113,4 s` / `2,12 s` / `6/6` liczb).
-- **005C `[W TOKU]`**: endpointy FastAPI (import audio, transkrypcja, propozycje powiązane z `EditSession.preview`).
-- **005D `[NIEROZPOCZĘTE]`**: panel asystenta w `BottomDock`.
+- **005C `[ZATWIERDZONY]`**: 8 endpointów FastAPI (import/lista nagrań, transkrypcja/edycja, propozycje AI i `register_preview` na bieżącej rewizji; re-audyt `ZATWIERDZALNE`, `771 passed`).
+- **005D `[W TOKU]`**: panel asystenta w `BottomDock`.
 - Nagrania głosowe i audio z filmów.
 - Lokalny LLM (Ollama); lokalna transkrypcja (`faster-whisper`) do decyzji.
 - Structured JSON, powiązanie wypowiedzi z elementami, propozycje operacji i zatwierdzanie przez użytkownika.

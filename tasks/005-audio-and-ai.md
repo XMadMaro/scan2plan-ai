@@ -1,6 +1,6 @@
 # TASK 005 – Audio and AI (v0.5)
 
-**Status:** **005A `ZATWIERDZONY`**, **005B `ZATWIERDZONY`** (odebrane przez użytkownika 2026-12-27 po re-audycie `f19360f` i próbach live `gemini-3.5-flash-lite` + `gemini-transcribe-1`); **005C `W TOKU`**; 005D `NIEROZPOCZĘTE`.
+**Status:** **005A `ZATWIERDZONY`**, **005B `ZATWIERDZONY`**, **005C `ZATWIERDZONY`** (odebrane przez użytkownika 2026-12-27; `771 passed, 5 warnings`, re-audyt read-only `ZATWIERDZALNE`); **005D `W TOKU`**.
 
 ## 1. Cel etapu v0.5
 Notatka głosowa lub tekstowa z inwentaryzacji → transkrypcja → propozycje typowanych operacji edycji → podgląd → decyzja człowieka. Aplikacja działa w pełni bez modelu AI. Jedynym źródłem prawdy pozostaje `Apartment`; AI niczego nie zapisuje, nie zatwierdza i nie liczy.
@@ -11,8 +11,8 @@ Notatka głosowa lub tekstowa z inwentaryzacji → transkrypcja → propozycje t
 |---|---|---|---|
 | **005A** | Kontrakty propozycji AI, walidator semantyczny, deklaracje historyczne, protokół `ProposalExtractor`, adapter Ollama tylko przez loopback | brak | `ZATWIERDZONY` |
 | **005B** | `audio.py`: walidacja pliku, dekodowanie przez systemowy `ffmpeg` (`shell=False`), limity czasu i pamięci, zapis tylko w `--workspace`; opcjonalne Gemini (transkrypcja i propozycje); polecenia `transcribe` i `propose` | brak | `ZATWIERDZONY` |
-| **005C** | Endpointy FastAPI: import audio, transkrypcja, generowanie propozycji, powiązanie z `EditSession.preview`; izolacja `--workspace` i nagłówków jak w 004B | brak | `W TOKU` |
-| **005D** | Panel „Notatki głosowe / Asystent” w `BottomDock`: import, transkrypcja, pytania, `Podgląd na rzucie` → `Zatwierdź` / `Odrzuć`, bez automatycznego `apply` | do sprawdzenia | `NIEROZPOCZĘTE` |
+| **005C** | Endpointy FastAPI: import audio, transkrypcja, generowanie propozycji, powiązanie z `EditSession.preview`; izolacja `--workspace` i nagłówków jak w 004B | brak | `ZATWIERDZONY` |
+| **005D** | Panel „Notatki głosowe / Asystent” w `BottomDock`: import, transkrypcja, pytania, `Podgląd na rzucie` → `Zatwierdź` / `Odrzuć`, bez automatycznego `apply` | do sprawdzenia | `W TOKU` |
 
 ## 3. TASK 005A – co powstało
 - `src/scan2plan/ai_proposals.py` – kontrakty i walidator (`evaluate_proposal`, `evaluate_proposal_batch`, `preview_ai_proposal`).
@@ -152,6 +152,13 @@ Audyt read-only commitu `2062e60`: 0 CRITICAL, 0 HIGH, 4 MEDIUM, 6 LOW. Uwagi 1�
   - Wynik 20 przypadków (`text_gemini_gemini-3.5-flash-lite_20261227_061446.json` + uzupełnienie `061647.json`): **`18/20 PASS` (`90%`)**, **`0` wycieków wymyślonych wymiarów do `ready_for_preview`** (6 prób zatrzymanych przez walidator), `c01`–`c06`/`c08`–`c12`/`c14`–`c20` PASS. Dwa FAIL: `c07` (`update_segment` zamiast `update_wall`) i `c13` (placeholdery `0.0` odrzucone jako `INVALID_OPERATION`).
   - Po baseline dopisano 2 krótkie reguły w `SYSTEM_PROMPT` (`update_wall` przy niepustym `wall_ids`, zakaz placeholderów `0`) oraz opcjonalną flagę `--delay` w `benchmark_stage1.py` (`RED`: `2 failed` → `GREEN`: `271 passed in 37.96s`).
   - **Ponowny przebieg live po `e557482`** (`text_gemini_gemini-3.5-flash-lite_20261227_064205.json`, `--delay 4.5`): **`19/20 PASS` (`19/19` odpowiedzianych, `0 FAIL`, `0 HTTP 429`, `0` wycieków wymyślonych wymiarów)**; 4 próby zatrzymane przez walidator (`c11`, `c12`, `c15`, `c16`), jedyny błąd to chwilowe `HTTP 503` na `c02` (wcześniej `PASS`). `c07` → `update_wall` (`wall_ext_west_salon`, `0.42`), `c13` → `clarification` (`raw_proposals: []`, `0` prób wymyśleń). Nadal otwarty test `transcribe` (`gemini-transcribe-1`) na prawdziwym nagraniu.
+
+## 5.6. TASK 005C – co powstało (`ZATWIERDZONY`)
+- `src/scan2plan/workspace.py`: `RecordingSummary`, `TranscriptSummary`, `TranscriptWriteInProgressError` (`409` dla pustego pliku 0 B podczas równoczesnego zapisu), `list_recording_files()`, `save_recording_upload_tracked()` (limit 50 MB base64, whitelist, SHA-256 dedup, zapis atomowy, symlinki zabronione), `list_transcripts()` (pomija 0 B i niezgodny `transcript_id`), `read_transcript()` (`FileNotFoundError` → `404`), `update_transcript_text()` (sprawdza zgodność `transcript_id`, edycja wyłącznie pola `text`).
+- `src/scan2plan/edit_history.py`: `EditSession._cache_preview()` + `register_preview()` — rejestracja obliczonego już `EditImpactPreview` z weryfikacją `base_revision`, `stale_revision` i `operation_type` (bez podwójnego przeliczania sceny).
+- `src/scan2plan/api.py`: 8 nowych endpointów bez `python-multipart` i bez nowych zależności: `GET /api/recordings`, `POST /api/recordings/import` (`recording_lock`), `GET /api/transcripts`, `GET /api/transcripts/{transcript_id}`, `PUT /api/transcripts/{transcript_id}`, `POST /api/transcripts/transcribe` (`in_flight_transcripts` pod `transcript_flight_lock`, cache per SHA-256, klucz sprawdzany przed dekodowaniem), `POST /api/sessions/{session_id}/ai/propose` (bieżąca rewizja `EditSession`, wywołanie LLM poza `lock`, detekcja wyścigu `409 STALE_REVISION`, świeży `rec.resolved_path.parent`, `register_preview()` bez auto-`apply`), `POST /api/sessions/{session_id}/ai/preview` (`fallback_id` wyłącznie dla `note_typed_*`, ponowna ocena zapisanej propozycji). Dodatkowe wzmocnienia po audycie: handler bazowy `LlmAdapterError` (`502`), `model.strip()`, `tuple` w DTO list, defensywna redakcja `GEMINI_API_KEY` w `_sanitize_error_message`.
+- Testy: `tests/test_ai_api.py` (pierwotnie `14 failed in 2.37s` → `14 passed`; po audycie `7 failed, 15 passed in 9.99s` → `22 passed in 9.15s`; pełna regresja: **`771 passed, 5 warnings in 143.25s`**; OpenAPI: `31` tras, `SHAPELY_LEAK: False`). Brak zmian w `frontend/`.
+- Audyt i re-audyt read-only (2026-12-27): `0 CRITICAL`, `0 HIGH`; wszystkie **`MEDIUM #1–#5` oraz `LOW #1–#6` `CLOSED`**, werdykt **`ZATWIERDZALNE`**. Nieblokujące uwagi: (1) `register_preview()` sprawdza `base_revision` i `operation_type`, nie parametry operacji (`apply()` i tak przelicza operację od zera); (2) `read_transcript()` / `GET /api/transcripts/{id}` nie sprawdzają `transcript_id == path.stem`; (3) drobne luki pokrycia testów (symlink na `GET /api/transcripts` i `ai/propose` z `transcript_id`, `GET` nieistniejącej transkrypcji `404`).
 
 ## 6. Poza zakresem v0.5
 Chmurowe API AI inne niż opcjonalne Gemini, autonomiczni agenci z dowolnym tool-calling, usuwanie ścian na podstawie wypowiedzi, DOCX/XLSX/ZIP (v0.6), inwentaryzacja różnicowa (v0.7), SQLite/auth/GUGiK (v0.8).
