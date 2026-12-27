@@ -25,7 +25,11 @@ Scan2Plan AI to lokalny (local-first) system inwentaryzacji mieszkań, cyfryzacj
   - Nagrania dekoduje lokalnie systemowy `ffmpeg`; oryginał nie jest zmieniany. Lokalna transkrypcja (`faster-whisper`, grupa `[audio]`) nie jest jeszcze wdrożona.
   - Rdzeń, testy i edytor muszą działać bez zainstalowanych zależności AI/audio i bez uruchomionego modelu.
 
-Nie dodawaj technologii spoza bieżącego etapu (brak Nx, SQLite/PostgreSQL, Docker, AI/LLM i audio poza zakresem v0.5 opisanym wyżej, DOCX/XLSX, Rust/Wasm, Tauri, BIM/IFC).
+- **Opcjonalne dokumenty (etap v0.6, dodawane podetapami 006A–006D)**:
+  - `python-docx` i `openpyxl` (opcjonalna grupa `[docs]`) – deterministyczny eksport `DOCX`/`XLSX` z ponowną weryfikacją; PDF foto i `ZIP` korzystają z istniejących `reportlab`/`pypdf`/`pillow` i biblioteki standardowej.
+  - Rdzeń, edytor i testy spoza `[docs]` muszą działać bez zainstalowanej grupy `[docs]`.
+
+Nie dodawaj technologii spoza bieżącego etapu (brak Nx, SQLite/PostgreSQL, Docker, AI/LLM i audio poza zakresem v0.5 opisanym wyżej, Rust/Wasm, Tauri, BIM/IFC).
 
 ## 3. Zasady geometrii, edycji i przyszłej migracji do Rust
 - Układ lokalny kartezjański: X w prawo, Y w górę, Z wysokość; jednostki wewnętrzne: metry, m², m³.

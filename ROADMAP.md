@@ -39,9 +39,11 @@ Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — uko�
 - Lokalny LLM (Ollama); lokalna transkrypcja (`faster-whisper`) do decyzji.
 - Structured JSON, powiązanie wypowiedzi z elementami, propozycje operacji i zatwierdzanie przez użytkownika.
 
-## v0.6 – Automatic Documentation
-- Karta lokalu, opis techniczny (DOCX), dokumentacja fotograficzna (PDF).
-- Zestawienia powierzchni (XLSX), protokoły, paczka ZIP.
+## v0.6 – Automatic Documentation `[W TOKU]`
+- **006A `[ZATWIERDZONY]`**: kontrakty `DocumentationDossier` (osobny plik poza `Apartment` `1.0–1.2`, kluczowany po ścieżce/hashu pliku), sanitizator XML/Excel, eksport i weryfikacja `XLSX` (6 arkuszy, re-audyt `ZATWIERDZALNE`, `14 passed` / `782` regresja; `tasks/006-automatic-documentation.md`).
+- **006B `[W TOKU]`**: eksport `DOCX` (karta lokalu, opis techniczny, protokół) i foto `PDF` (EXIF transpose + pełny strip EXIF/XMP/IPTC).
+- **006C `[NIEROZPOCZĘTE]`**: transakcyjny `ZIP` (`manifest.json` SHA-256, `testzip()`), CLI, endpointy FastAPI (`dossiers/`, `photos/`).
+- **006D `[NIEROZPOCZĘTE]`**: UI w `frontend/` (`ExportDialog` + dialog „Dokumentacja i zdjęcia”).
 
 ## v0.7 – Differential Inventory
 - Porównanie stanów (`archival`, `observed`, `proposed`, `as_built`).
