@@ -1,10 +1,14 @@
 import type {
   ApartmentState,
+  HistoricalSubject,
   MeasurementSource,
   OpeningType,
+  ProposalStatus,
   StructuralType,
   SwingDirection,
+  TranscriptOrigin,
   ValidationSeverity,
+  ValueOrigin,
   VerificationStatus,
 } from "@/types/api";
 
@@ -160,3 +164,42 @@ export function operationTypeLabel(op: string): string {
   };
   return map[op] ?? op;
 }
+
+export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
+  ready_for_preview: "Gotowe do podglądu",
+  requires_clarification: "Wymaga doprecyzowania",
+  blocked_policy: "Zablokowane polityką",
+  rejected: "Odrzucone",
+};
+
+export function proposalStatusBadgeVariant(
+  status: ProposalStatus,
+): "default" | "success" | "warning" | "danger" | "neutral" | "info" {
+  switch (status) {
+    case "ready_for_preview":
+      return "success";
+    case "requires_clarification":
+      return "warning";
+    case "blocked_policy":
+    case "rejected":
+      return "danger";
+  }
+}
+
+export const VALUE_ORIGIN_LABELS: Record<ValueOrigin, string> = {
+  user_statement: "Deklaracja użytkownika",
+  ai_estimation: "Propozycja AI",
+};
+
+export const HISTORICAL_SUBJECT_LABELS: Record<HistoricalSubject, string> = {
+  wall: "Ściana",
+  opening: "Otwór",
+  room: "Pomieszczenie",
+  other: "Inny element",
+};
+
+export const TRANSCRIPT_ORIGIN_LABELS: Record<TranscriptOrigin, string> = {
+  audio: "Nagranie audio",
+  video: "Audio z filmu",
+  typed_text: "Notatka tekstowa",
+};

@@ -1,4 +1,7 @@
 import type {
+  AiPreviewProposalRequest,
+  AiProposeRequest,
+  AiProposeResponse,
   ApiErrorEnvelope,
   ApplyResponse,
   CalibrateUnderlayRequest,
@@ -9,15 +12,23 @@ import type {
   DraftRectRoomRequest,
   EditImpactPreview,
   EditOperation,
+  FieldNoteTranscript,
   HealthResponse,
   HistoryTransitionResponse,
+  ImportRecordingRequest,
+  ImportRecordingResponse,
   ImportUnderlayRequest,
   ImportUnderlayResponse,
   ProjectListResponse,
+  ProposalAssessment,
+  RecordingListResponse,
   RoomMeasurementInput,
   SaveResponse,
   SceneDTO,
   SessionResponse,
+  TranscribeRequest,
+  TranscribeResponse,
+  TranscriptListResponse,
   UnderlayListResponse,
   ValidationReport,
   VectorizationInput,
@@ -59,7 +70,7 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
 async function requestJson<T>(
   path: string,
   options: {
-    method?: "GET" | "POST" | "DELETE";
+    method?: "GET" | "POST" | "PUT" | "DELETE";
     body?: unknown;
     signal?: AbortSignal;
   } = {},
@@ -225,6 +236,47 @@ export const scan2planApi = {
 
   previewVectorizeDraft: (payload: VectorizationInput) =>
     requestJson<DraftApartmentPreviewResponse>("/api/draft/preview/vectorize", {
+      method: "POST",
+      body: payload,
+    }),
+
+  listRecordings: (signal?: AbortSignal) =>
+    requestJson<RecordingListResponse>("/api/recordings", { signal }),
+
+  importRecording: (payload: ImportRecordingRequest) =>
+    requestJson<ImportRecordingResponse>("/api/recordings/import", {
+      method: "POST",
+      body: payload,
+    }),
+
+  listTranscripts: (signal?: AbortSignal) =>
+    requestJson<TranscriptListResponse>("/api/transcripts", { signal }),
+
+  getTranscript: (transcriptId: string, signal?: AbortSignal) =>
+    requestJson<FieldNoteTranscript>(`/api/transcripts/${encodeURIComponent(transcriptId)}`, {
+      signal,
+    }),
+
+  updateTranscript: (transcriptId: string, text: string) =>
+    requestJson<FieldNoteTranscript>(`/api/transcripts/${encodeURIComponent(transcriptId)}`, {
+      method: "PUT",
+      body: { text },
+    }),
+
+  transcribeRecording: (payload: TranscribeRequest) =>
+    requestJson<TranscribeResponse>("/api/transcripts/transcribe", {
+      method: "POST",
+      body: payload,
+    }),
+
+  aiPropose: (sessionId: string, payload: AiProposeRequest) =>
+    requestJson<AiProposeResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/ai/propose`, {
+      method: "POST",
+      body: payload,
+    }),
+
+  aiPreviewProposal: (sessionId: string, payload: AiPreviewProposalRequest) =>
+    requestJson<ProposalAssessment>(`/api/sessions/${encodeURIComponent(sessionId)}/ai/preview`, {
       method: "POST",
       body: payload,
     }),

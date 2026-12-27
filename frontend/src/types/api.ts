@@ -922,3 +922,172 @@ export interface CreateProjectResponse {
   project: ProjectSummary;
   session: SessionResponse | null;
 }
+
+// ---------------------------------------------------------------------------
+// v0.5 – Recordings, Transcripts & AI Proposals (TASK 005C / 005D)
+// ---------------------------------------------------------------------------
+
+export type TranscriptOrigin = "audio" | "video" | "typed_text";
+export type AiProvider = "gemini" | "ollama";
+export type ValueOrigin = "user_statement" | "ai_estimation";
+export type ProposalStatus =
+  | "ready_for_preview"
+  | "requires_clarification"
+  | "blocked_policy"
+  | "rejected";
+export type HistoricalSubject = "wall" | "opening" | "room" | "other";
+
+export interface RecordingSummary {
+  relative_path: string;
+  filename: string;
+  extension: string;
+  size_bytes: number;
+  modified_at_utc: string;
+}
+
+export interface RecordingListResponse {
+  recordings: RecordingSummary[];
+}
+
+export interface ImportRecordingRequest {
+  relative_path?: string;
+  filename?: string;
+  data_base64?: string;
+}
+
+export interface ImportRecordingResponse {
+  relative_path: string;
+  transcript_id: string;
+  duration_s: number;
+  origin: "audio" | "video";
+  warnings: string[];
+  has_existing_transcript: boolean;
+}
+
+export interface TranscriptSegment {
+  start_s: number;
+  end_s: number;
+  text: string;
+}
+
+export interface FieldNoteTranscript {
+  transcript_id: string;
+  text: string;
+  origin: TranscriptOrigin;
+  language: string;
+  segments: TranscriptSegment[];
+  source_file_sha256: string | null;
+  transcription_model: string | null;
+  transcription_model_version: string | null;
+}
+
+export interface TranscriptSummary {
+  transcript_id: string;
+  relative_path: string;
+  origin: string;
+  language: string;
+  preview_text: string;
+  size_bytes: number;
+  modified_at_utc: string;
+}
+
+export interface TranscriptListResponse {
+  transcripts: TranscriptSummary[];
+}
+
+export interface TranscribeRequest {
+  relative_path: string;
+  provider?: "gemini";
+  model?: string | null;
+}
+
+export interface TranscribeResponse {
+  transcript: FieldNoteTranscript;
+  relative_path: string;
+  cached: boolean;
+  duration_s: number;
+  warnings: string[];
+}
+
+export interface UpdateTranscriptRequest {
+  text: string;
+}
+
+export interface ClarificationQuestion {
+  question_id: string;
+  text_pl: string;
+  element_id: string | null;
+  missing_field: string | null;
+}
+
+export interface ProposalIssue {
+  code: string;
+  message_pl: string;
+  affected_element_id: string | null;
+}
+
+export interface HistoricalDeclaration {
+  declaration_id: string;
+  source_transcript_id: string;
+  raw_source_excerpt: string;
+  subject: HistoricalSubject;
+  referenced_element_id: string | null;
+  source: "user_statement";
+  status: "unverified";
+  warnings: string[];
+}
+
+export interface AiProposal {
+  proposal_id: string;
+  source_transcript_id: string;
+  expected_revision: number;
+  status: ProposalStatus;
+  value_origin: ValueOrigin;
+  raw_source_excerpt: string;
+  referenced_element_id: string | null;
+  proposed_operation: EditOperation | null;
+  clarification_questions: ClarificationQuestion[];
+  issues: ProposalIssue[];
+  warnings: string[];
+}
+
+export interface ProposalAssessment {
+  proposal: AiProposal;
+  preview: EditImpactPreview | null;
+  can_apply: boolean;
+}
+
+export interface EvaluatedProposalBatch {
+  source_transcript_id: string;
+  base_revision: number;
+  extractor_name: string;
+  extractor_model: string | null;
+  assessments: ProposalAssessment[];
+  historical_declarations: HistoricalDeclaration[];
+  clarification_questions: ClarificationQuestion[];
+  issues: ProposalIssue[];
+}
+
+export interface AiProposeRequest {
+  provider: AiProvider;
+  model?: string | null;
+  ollama_url?: string;
+  transcript_id?: string;
+  text?: string;
+  selected_element_id?: string | null;
+  include_proposed_scene?: boolean;
+}
+
+export interface AiProposeResponse {
+  session_id: string;
+  base_revision: number;
+  batch: EvaluatedProposalBatch;
+  session_summary: SessionStateSummary;
+}
+
+export interface AiPreviewProposalRequest {
+  proposal: AiProposal;
+  transcript_id?: string;
+  text?: string;
+  include_proposed_scene?: boolean;
+}

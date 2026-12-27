@@ -2,11 +2,15 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Info,
   Lock,
   ShieldAlert,
 } from "lucide-react";
+import * as React from "react";
+import { AssistantPanel } from "@/components/AssistantPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
@@ -18,12 +22,14 @@ import {
 import { formatPlNumber, formatSignedPlNumber } from "@/lib/numbers";
 import type {
   EditImpactPreview,
+  EvaluatedProposalBatch,
   HistoryEntry,
+  ProposalAssessment,
   SceneDTO,
   SelectedEntity,
 } from "@/types/api";
 
-export type BottomTabId = "validation" | "missing" | "preview" | "history";
+export type BottomTabId = "validation" | "missing" | "preview" | "history" | "assistant";
 
 interface MissingMeasurementItem {
   id: string;
@@ -33,13 +39,27 @@ interface MissingMeasurementItem {
 }
 
 interface BottomDockProps {
+  visible?: boolean;
   activeTab: BottomTabId;
   onTabChange: (tab: BottomTabId) => void;
+  sessionId: string | null;
+  selectedElementId: string | null;
   scene: SceneDTO | null;
   preview: EditImpactPreview | null;
   history: HistoryEntry[];
   redoHistory: HistoryEntry[];
   busy: boolean;
+  aiBatch: EvaluatedProposalBatch | null;
+  dismissedProposalIds: string[];
+  onAiBatchChange: (
+    batch: EvaluatedProposalBatch | null,
+    meta?: { sourceText?: string; sourceTranscriptId?: string },
+  ) => void;
+  onDismissProposal: (proposalId: string) => void;
+  onRestoreProposal: (proposalId: string) => void;
+  onPreviewAiProposal: (assessment: ProposalAssessment) => void;
+  onNotice: (kind: "error" | "success", message: string) => void;
+  onAiBusyChange?: (busy: boolean) => void;
   onSelectEntity: (entity: SelectedEntity) => void;
   onJumpToElementId: (elementId: string) => void;
   onCancelPreview: () => void;
@@ -100,20 +120,40 @@ function collectMissingMeasurements(scene: SceneDTO): MissingMeasurementItem[] {
 }
 
 export function BottomDock({
+  visible = true,
   activeTab,
   onTabChange,
+  sessionId,
+  selectedElementId,
   scene,
   preview,
   history,
   redoHistory,
   busy,
+  aiBatch,
+  dismissedProposalIds,
+  onAiBatchChange,
+  onDismissProposal,
+  onRestoreProposal,
+  onPreviewAiProposal,
+  onNotice,
+  onAiBusyChange,
   onSelectEntity,
   onJumpToElementId,
   onCancelPreview,
   onApplyPreview,
 }: BottomDockProps) {
+  const [expanded, setExpanded] = React.useState(false);
   const issues = scene?.validation.issues ?? [];
   const missing = scene ? collectMissingMeasurements(scene) : [];
+  const activeProposalCount = aiBatch
+    ? aiBatch.assessments.filter((a) => !dismissedProposalIds.includes(a.proposal.proposal_id))
+        .length
+    : 0;
+  const aiBadge =
+    activeProposalCount > 0 || (aiBatch?.clarification_questions.length ?? 0) > 0
+      ? activeProposalCount + (aiBatch?.clarification_questions.length ?? 0)
+      : undefined;
 
   const tabs: TabItem<BottomTabId>[] = [
     {
@@ -139,31 +179,77 @@ export function BottomDock({
       label: "Historia",
       badge: history.length + redoHistory.length > 0 ? history.length : undefined,
     },
+    {
+      id: "assistant",
+      label: "Notatki / Asystent",
+      badge: aiBadge,
+      badgeVariant:
+        aiBatch && (aiBatch.clarification_questions.length > 0) ? "warning" : "default",
+    },
   ];
 
+  const dockHeightClass =
+    activeTab === "assistant" ? (expanded ? "h-[460px]" : "h-80") : expanded ? "h-80" : "h-48";
+
   return (
-    <section className="flex h-48 shrink-0 flex-col border-t border-slate-300 bg-white">
+    <section
+      hidden={!visible}
+      className={
+        visible
+          ? `flex ${dockHeightClass} shrink-0 flex-col border-t border-slate-300 bg-white`
+          : "hidden"
+      }
+    >
       <div className="flex items-center justify-between border-b border-slate-200 bg-slate-100 px-2">
         <Tabs items={tabs} value={activeTab} onValueChange={onTabChange} />
-        {preview && activeTab === "preview" && (
-          <div className="flex items-center gap-1.5 py-1">
-            <Button variant="secondary" size="sm" onClick={onCancelPreview} disabled={busy}>
-              Anuluj
-            </Button>
-            <Button
-              variant="default"
-              size="sm"
-              data-testid="apply-preview-btn"
-              onClick={onApplyPreview}
-              disabled={!preview.can_apply || busy}
-            >
-              Zatwierdź zmianę
-            </Button>
-          </div>
-        )}
+        <div className="flex items-center gap-1.5 py-1">
+          {preview && activeTab === "preview" && (
+            <>
+              <Button variant="secondary" size="sm" onClick={onCancelPreview} disabled={busy}>
+                Anuluj
+              </Button>
+              <Button
+                variant="default"
+                size="sm"
+                data-testid="apply-preview-btn"
+                onClick={onApplyPreview}
+                disabled={!preview.can_apply || busy}
+              >
+                Zatwierdź zmianę
+              </Button>
+            </>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setExpanded((v) => !v)}
+            title={expanded ? "Zmniejsz panel dolny" : "Powiększ panel dolny"}
+            aria-label={expanded ? "Zmniejsz panel dolny" : "Powiększ panel dolny"}
+            className="h-6 px-1.5 text-[10px]"
+          >
+            {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+          </Button>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 py-2 text-xs">
+      <div className="@container flex-1 overflow-y-auto px-3 py-2 text-xs">
+        <AssistantPanel
+          visible={activeTab === "assistant"}
+          sessionId={sessionId}
+          currentRevision={scene?.revision ?? 0}
+          modelIsValid={scene?.validation.is_valid ?? false}
+          selectedElementId={selectedElementId}
+          appBusy={busy}
+          batch={aiBatch}
+          dismissedProposalIds={dismissedProposalIds}
+          onBatchChange={onAiBatchChange}
+          onDismissProposal={onDismissProposal}
+          onRestoreProposal={onRestoreProposal}
+          onPreviewProposal={onPreviewAiProposal}
+          onJumpToElementId={onJumpToElementId}
+          onNotice={onNotice}
+          onBusyChange={onAiBusyChange}
+        />
         {activeTab === "validation" && (
           <div className="space-y-1">
             {issues.length === 0 ? (

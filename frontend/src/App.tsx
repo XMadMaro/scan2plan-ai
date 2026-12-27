@@ -18,8 +18,10 @@ import { ApiError, scan2planApi, triggerBlobDownload } from "@/lib/api";
 import type {
   EditImpactPreview,
   EditOperation,
+  EvaluatedProposalBatch,
   LayerVisibility,
   ProjectSummary,
+  ProposalAssessment,
   SceneSegment,
   SelectedEntity,
   SessionResponse,
@@ -81,9 +83,25 @@ export function App() {
   const [conflictOpen, setConflictOpen] = React.useState(false);
   const [wizardOpen, setWizardOpen] = React.useState(false);
   const [pendingSwitchPath, setPendingSwitchPath] = React.useState<string | null>(null);
+  const [aiBatch, setAiBatch] = React.useState<EvaluatedProposalBatch | null>(null);
+  const [aiBatchMeta, setAiBatchMeta] = React.useState<{
+    sourceText?: string;
+    sourceTranscriptId?: string;
+  }>({});
+  const [dismissedProposalIds, setDismissedProposalIds] = React.useState<string[]>([]);
+  const [previewSourceProposalId, setPreviewSourceProposalId] = React.useState<string | null>(null);
+  const [aiBusy, setAiBusy] = React.useState(false);
+
+  const clearAiState = React.useCallback(() => {
+    setAiBatch(null);
+    setAiBatchMeta({});
+    setDismissedProposalIds([]);
+    setPreviewSourceProposalId(null);
+  }, []);
 
   // Synchronous guards against double-clicks, stale cross-session responses, and leaked sessions
   const busyRef = React.useRef(false);
+  const aiBusyRef = React.useRef(false);
   const sessionIdRef = React.useRef<string | null>(null);
   const openSeqRef = React.useRef(0);
   const loadSeqRef = React.useRef(0);
@@ -156,6 +174,7 @@ export function App() {
           setPendingOp(null);
           setPickingAnchorSegment(null);
           setPickedAnchorVertexId(null);
+          clearAiState();
         }
         const opened = await scan2planApi.openSession(relativePath);
         if (seq !== openSeqRef.current) {
@@ -169,6 +188,7 @@ export function App() {
         setPendingOp(null);
         setPickingAnchorSegment(null);
         setPickedAnchorVertexId(null);
+        clearAiState();
         setBottomTab("validation");
         if (!opts?.closePreviousFirst && prevSessionId && prevSessionId !== opened.session_id) {
           void scan2planApi.closeSession(prevSessionId).catch(() => {});
@@ -181,7 +201,7 @@ export function App() {
         if (seq === openSeqRef.current) setBusySync(false);
       }
     },
-    [setBusySync, showError],
+    [setBusySync, showError, clearAiState],
   );
 
   // Initial load: fetch project list and open apartment_multi_room.json if present
@@ -214,7 +234,7 @@ export function App() {
   }, [session?.summary.is_dirty]);
 
   const handleRequestSelectProject = (relativePath: string) => {
-    if (busyRef.current) return;
+    if (busyRef.current || aiBusyRef.current) return;
     if (session && session.relative_path === relativePath) return;
     if (session?.summary.is_dirty) {
       setPendingSwitchPath(relativePath);
@@ -225,7 +245,7 @@ export function App() {
 
   const handlePreview = React.useCallback(
     async (op: EditOperation) => {
-      if (!session || busyRef.current) return;
+      if (!session || busyRef.current || aiBusyRef.current) return;
       const reqSessionId = session.session_id;
       setBusySync(true);
       setNotice(null);
@@ -234,6 +254,7 @@ export function App() {
         if (sessionIdRef.current !== reqSessionId) return;
         setPreview(res);
         setPendingOp(op);
+        setPreviewSourceProposalId(null);
         setBottomOpen(true);
         setBottomTab("preview");
       } catch (err) {
@@ -245,8 +266,59 @@ export function App() {
     [session, setBusySync, showError],
   );
 
+  const handlePreviewAiProposal = React.useCallback(
+    async (assessment: ProposalAssessment) => {
+      if (!session || busyRef.current || aiBusyRef.current) return;
+      const op = assessment.proposal.proposed_operation;
+      if (!op || assessment.proposal.status !== "ready_for_preview") return;
+      const reqSessionId = session.session_id;
+
+      // Never auto-apply: bind preview onto ViewportSvg and switch to "Podgląd zmian" for explicit human approval.
+      if (
+        assessment.preview !== null &&
+        assessment.preview.base_revision === session.summary.current_revision
+      ) {
+        setPreview(assessment.preview);
+        setPendingOp(op);
+        setPreviewSourceProposalId(assessment.proposal.proposal_id);
+        setBottomOpen(true);
+        setBottomTab("preview");
+        return;
+      }
+
+      setBusySync(true);
+      setNotice(null);
+      try {
+        const res = await scan2planApi.aiPreviewProposal(reqSessionId, {
+          proposal: assessment.proposal,
+          text: aiBatchMeta.sourceText,
+          transcript_id: aiBatchMeta.sourceTranscriptId,
+          include_proposed_scene: true,
+        });
+        if (sessionIdRef.current !== reqSessionId) return;
+        if (!res.preview || !res.proposal.proposed_operation) {
+          setNotice({
+            kind: "error",
+            message: "Propozycja nie jest już gotowa do podglądu. Wygeneruj propozycje ponownie.",
+          });
+          return;
+        }
+        setPreview(res.preview);
+        setPendingOp(res.proposal.proposed_operation);
+        setPreviewSourceProposalId(assessment.proposal.proposal_id);
+        setBottomOpen(true);
+        setBottomTab("preview");
+      } catch (err) {
+        if (sessionIdRef.current === reqSessionId) showError(err);
+      } finally {
+        setBusySync(false);
+      }
+    },
+    [session, aiBatchMeta, setBusySync, showError],
+  );
+
   const handleApplyPreview = React.useCallback(async () => {
-    if (!session || !preview || !preview.can_apply || busyRef.current) return;
+    if (!session || !preview || !preview.can_apply || busyRef.current || aiBusyRef.current) return;
     const reqSessionId = session.session_id;
     setBusySync(true);
     setNotice(null);
@@ -273,6 +345,7 @@ export function App() {
       );
       setPreview(null);
       setPendingOp(null);
+      setPreviewSourceProposalId(null);
       setPickingAnchorSegment(null);
       setNotice({
         kind: "success",
@@ -283,6 +356,7 @@ export function App() {
         if (err instanceof ApiError && err.code === "STALE_REVISION") {
           setPreview(null);
           setPendingOp(null);
+          setPreviewSourceProposalId(null);
         }
         showError(err);
       }
@@ -292,7 +366,7 @@ export function App() {
   }, [session, preview, pendingOp, setBusySync, showError]);
 
   const handleUndo = React.useCallback(async () => {
-    if (!session || !session.summary.can_undo || busyRef.current) return;
+    if (!session || !session.summary.can_undo || busyRef.current || aiBusyRef.current) return;
     const reqSessionId = session.session_id;
     setBusySync(true);
     setNotice(null);
@@ -316,6 +390,7 @@ export function App() {
       );
       setPreview(null);
       setPendingOp(null);
+      setPreviewSourceProposalId(null);
       setPickingAnchorSegment(null);
       setNotice({ kind: "success", message: `Cofnięto operację (rewizja r${res.transition.new_revision}).` });
     } catch (err) {
@@ -326,7 +401,7 @@ export function App() {
   }, [session, setBusySync, showError]);
 
   const handleRedo = React.useCallback(async () => {
-    if (!session || !session.summary.can_redo || busyRef.current) return;
+    if (!session || !session.summary.can_redo || busyRef.current || aiBusyRef.current) return;
     const reqSessionId = session.session_id;
     setBusySync(true);
     setNotice(null);
@@ -350,6 +425,7 @@ export function App() {
       );
       setPreview(null);
       setPendingOp(null);
+      setPreviewSourceProposalId(null);
       setPickingAnchorSegment(null);
       setNotice({ kind: "success", message: `Ponowiono operację (rewizja r${res.transition.new_revision}).` });
     } catch (err) {
@@ -361,7 +437,7 @@ export function App() {
 
   const handleSave = React.useCallback(
     async (forceOverwrite = false): Promise<boolean> => {
-      if (!session || busyRef.current) return false;
+      if (!session || busyRef.current || aiBusyRef.current) return false;
       const reqSessionId = session.session_id;
       setBusySync(true);
       setNotice(null);
@@ -481,7 +557,7 @@ export function App() {
 
       if (hasMod && key === "s") {
         e.preventDefault();
-        if (session && !busyRef.current && !isEditableElement(e.target)) {
+        if (session && !busyRef.current && !aiBusyRef.current && !isEditableElement(e.target)) {
           void handleSave(false);
         }
         return;
@@ -491,12 +567,12 @@ export function App() {
 
       if (hasMod && key === "z" && !e.shiftKey) {
         e.preventDefault();
-        if (session?.summary.can_undo && !busyRef.current) void handleUndo();
+        if (session?.summary.can_undo && !busyRef.current && !aiBusyRef.current) void handleUndo();
         return;
       }
       if (hasMod && ((key === "z" && e.shiftKey) || key === "y")) {
         e.preventDefault();
-        if (session?.summary.can_redo && !busyRef.current) void handleRedo();
+        if (session?.summary.can_redo && !busyRef.current && !aiBusyRef.current) void handleRedo();
         return;
       }
       if (key === "f" && !hasMod && !e.altKey) {
@@ -510,6 +586,7 @@ export function App() {
         } else if (preview) {
           setPreview(null);
           setPendingOp(null);
+          setPreviewSourceProposalId(null);
         } else {
           setSelected(null);
         }
@@ -523,7 +600,7 @@ export function App() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100 text-slate-900">
       <TopBar
         session={session}
-        busy={busy}
+        busy={busy || aiBusy}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
         bottomOpen={bottomOpen}
@@ -572,7 +649,7 @@ export function App() {
             projects={projects}
             activeProjectPath={session?.relative_path ?? null}
             loadingProjects={loadingProjects}
-            busy={busy}
+            busy={busy || aiBusy}
             onRefreshProjects={() => void loadProjects()}
             onSelectProject={handleRequestSelectProject}
             scene={session?.scene ?? null}
@@ -633,34 +710,67 @@ export function App() {
             </div>
           )}
 
-          {bottomOpen && (
-            <BottomDock
-              activeTab={bottomTab}
-              onTabChange={setBottomTab}
-              scene={session?.scene ?? null}
-              preview={preview}
-              history={session?.history ?? []}
-              redoHistory={session?.redo_history ?? []}
-              busy={busy}
-              onSelectEntity={(ent) => {
-                setSelected(ent);
-                setRightOpen(true);
-              }}
-              onJumpToElementId={handleJumpToElementId}
-              onCancelPreview={() => {
+          <BottomDock
+            visible={bottomOpen}
+            activeTab={bottomTab}
+            onTabChange={setBottomTab}
+            sessionId={session?.session_id ?? null}
+            selectedElementId={selected?.id ?? null}
+            scene={session?.scene ?? null}
+            preview={preview}
+            history={session?.history ?? []}
+            redoHistory={session?.redo_history ?? []}
+            busy={busy}
+            aiBatch={aiBatch}
+            dismissedProposalIds={dismissedProposalIds}
+            onAiBatchChange={(nextBatch, meta) => {
+              setAiBatch(nextBatch);
+              setAiBatchMeta(meta ?? {});
+              setDismissedProposalIds([]);
+              if (previewSourceProposalId !== null) {
                 setPreview(null);
                 setPendingOp(null);
-              }}
-              onApplyPreview={() => void handleApplyPreview()}
-            />
-          )}
+                setPreviewSourceProposalId(null);
+              }
+            }}
+            onDismissProposal={(proposalId) => {
+              setDismissedProposalIds((prev) =>
+                prev.includes(proposalId) ? prev : [...prev, proposalId],
+              );
+              if (previewSourceProposalId === proposalId) {
+                setPreview(null);
+                setPendingOp(null);
+                setPreviewSourceProposalId(null);
+              }
+            }}
+            onRestoreProposal={(proposalId) =>
+              setDismissedProposalIds((prev) => prev.filter((id) => id !== proposalId))
+            }
+            onPreviewAiProposal={(assessment) => void handlePreviewAiProposal(assessment)}
+            onNotice={(kind, message) => setNotice({ kind, message })}
+            onAiBusyChange={(next) => {
+              aiBusyRef.current = next;
+              setAiBusy(next);
+            }}
+            onSelectEntity={(ent) => {
+              setSelected(ent);
+              setRightOpen(true);
+            }}
+            onJumpToElementId={handleJumpToElementId}
+            onCancelPreview={() => {
+              setPreview(null);
+              setPendingOp(null);
+              setPreviewSourceProposalId(null);
+            }}
+            onApplyPreview={() => void handleApplyPreview()}
+          />
         </main>
 
         {rightOpen && session && (
           <PropertiesPanel
             scene={session.scene}
             selected={selected}
-            busy={busy}
+            busy={busy || aiBusy}
             onPreview={(op) => void handlePreview(op)}
             onSelectEntity={(ent) => setSelected(ent)}
             onStartAnchorPick={(seg) => setPickingAnchorSegment(seg)}
@@ -751,6 +861,7 @@ export function App() {
             setPendingOp(null);
             setPickingAnchorSegment(null);
             setPickedAnchorVertexId(null);
+            clearAiState();
             setBottomTab("validation");
             setRightOpen(true);
             setNotice({

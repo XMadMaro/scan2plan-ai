@@ -1,6 +1,6 @@
 # TASK 005 – Audio and AI (v0.5)
 
-**Status:** **005A `ZATWIERDZONY`**, **005B `ZATWIERDZONY`**, **005C `ZATWIERDZONY`** (odebrane przez użytkownika 2026-12-27; `771 passed, 5 warnings`, re-audyt read-only `ZATWIERDZALNE`); **005D `W TOKU`**.
+**Status:** **`ZATWIERDZONY`** — **005A, 005B, 005C i 005D** odebrane przez użytkownika (2026-12-27; `771 pytest`, `31 Vitest`, `tsc`/`vite build`, re-audyty read-only `ZATWIERDZALNE`, przeglądarka live `10/10 PASS`).
 
 ## 1. Cel etapu v0.5
 Notatka głosowa lub tekstowa z inwentaryzacji → transkrypcja → propozycje typowanych operacji edycji → podgląd → decyzja człowieka. Aplikacja działa w pełni bez modelu AI. Jedynym źródłem prawdy pozostaje `Apartment`; AI niczego nie zapisuje, nie zatwierdza i nie liczy.
@@ -12,7 +12,7 @@ Notatka głosowa lub tekstowa z inwentaryzacji → transkrypcja → propozycje t
 | **005A** | Kontrakty propozycji AI, walidator semantyczny, deklaracje historyczne, protokół `ProposalExtractor`, adapter Ollama tylko przez loopback | brak | `ZATWIERDZONY` |
 | **005B** | `audio.py`: walidacja pliku, dekodowanie przez systemowy `ffmpeg` (`shell=False`), limity czasu i pamięci, zapis tylko w `--workspace`; opcjonalne Gemini (transkrypcja i propozycje); polecenia `transcribe` i `propose` | brak | `ZATWIERDZONY` |
 | **005C** | Endpointy FastAPI: import audio, transkrypcja, generowanie propozycji, powiązanie z `EditSession.preview`; izolacja `--workspace` i nagłówków jak w 004B | brak | `ZATWIERDZONY` |
-| **005D** | Panel „Notatki głosowe / Asystent” w `BottomDock`: import, transkrypcja, pytania, `Podgląd na rzucie` → `Zatwierdź` / `Odrzuć`, bez automatycznego `apply` | do sprawdzenia | `W TOKU` |
+| **005D** | Panel „Notatki głosowe / Asystent” w `BottomDock`: import, transkrypcja, pytania, `Podgląd na rzucie` → `Zatwierdź` / `Odrzuć`, bez automatycznego `apply` | brak | `ZATWIERDZONY` |
 
 ## 3. TASK 005A – co powstało
 - `src/scan2plan/ai_proposals.py` – kontrakty i walidator (`evaluate_proposal`, `evaluate_proposal_batch`, `preview_ai_proposal`).
@@ -159,6 +159,13 @@ Audyt read-only commitu `2062e60`: 0 CRITICAL, 0 HIGH, 4 MEDIUM, 6 LOW. Uwagi 1�
 - `src/scan2plan/api.py`: 8 nowych endpointów bez `python-multipart` i bez nowych zależności: `GET /api/recordings`, `POST /api/recordings/import` (`recording_lock`), `GET /api/transcripts`, `GET /api/transcripts/{transcript_id}`, `PUT /api/transcripts/{transcript_id}`, `POST /api/transcripts/transcribe` (`in_flight_transcripts` pod `transcript_flight_lock`, cache per SHA-256, klucz sprawdzany przed dekodowaniem), `POST /api/sessions/{session_id}/ai/propose` (bieżąca rewizja `EditSession`, wywołanie LLM poza `lock`, detekcja wyścigu `409 STALE_REVISION`, świeży `rec.resolved_path.parent`, `register_preview()` bez auto-`apply`), `POST /api/sessions/{session_id}/ai/preview` (`fallback_id` wyłącznie dla `note_typed_*`, ponowna ocena zapisanej propozycji). Dodatkowe wzmocnienia po audycie: handler bazowy `LlmAdapterError` (`502`), `model.strip()`, `tuple` w DTO list, defensywna redakcja `GEMINI_API_KEY` w `_sanitize_error_message`.
 - Testy: `tests/test_ai_api.py` (pierwotnie `14 failed in 2.37s` → `14 passed`; po audycie `7 failed, 15 passed in 9.99s` → `22 passed in 9.15s`; pełna regresja: **`771 passed, 5 warnings in 143.25s`**; OpenAPI: `31` tras, `SHAPELY_LEAK: False`). Brak zmian w `frontend/`.
 - Audyt i re-audyt read-only (2026-12-27): `0 CRITICAL`, `0 HIGH`; wszystkie **`MEDIUM #1–#5` oraz `LOW #1–#6` `CLOSED`**, werdykt **`ZATWIERDZALNE`**. Nieblokujące uwagi: (1) `register_preview()` sprawdza `base_revision` i `operation_type`, nie parametry operacji (`apply()` i tak przelicza operację od zera); (2) `read_transcript()` / `GET /api/transcripts/{id}` nie sprawdzają `transcript_id == path.stem`; (3) drobne luki pokrycia testów (symlink na `GET /api/transcripts` i `ai/propose` z `transcript_id`, `GET` nieistniejącej transkrypcji `404`).
+
+## 5.7. TASK 005D – co powstało (`ZATWIERDZONY`)
+- `frontend/src/types/api.ts`, `frontend/src/lib/api.ts`, `frontend/src/lib/labels.ts`: kontrakty DTO v0.5, obsługa `PUT` i 8 metod API nagrań/transkrypcji/propozycji AI, polskie etykiety statusów i deklaracji historycznych (zero nowych zależności NPM i zero CDN).
+- `frontend/src/components/AssistantPanel.tsx` (nowy), `frontend/src/components/BottomDock.tsx`, `frontend/src/App.tsx`: zakładka **„Notatki / Asystent”** w `BottomDock` (`hidden={!visible}`, `@container` + `@2xl:`, lazy-load list, osobne stany `geminiModel`/`ollamaModel`, notka `store: false` i `GEMINI_API_KEY` przy `Transkrybuj nagranie (Gemini)`, walidacja `0 B` i `50 MB`, ochrona `transcriptDirty` + `Cofnij zmiany`, `previewSourceProposalId` czyszczące podgląd AI po `Odrzuć`/`Wyczyść wyniki`, blokada `aiBusy`/`aiBusyRef` w `App.tsx`, `refreshSeqRef`, brak auto-`apply`).
+- Testy i weryfikacja: `AssistantPanel.test.tsx` (`RED` `2 failed, 3 passed` → `GREEN` `5 passed`), `npm run typecheck` (`0` błędów), `npm run test` (`7` plików, **`31 passed`** w `10.67s`), `npm run build` (`5.47s`, `dist/` bez zewnętrznych CDN), `pytest -q` (**`771 passed, 5 warnings in 142.30s`**).
+- Audyt i re-audyt read-only (2026-12-27): `0 CRITICAL`, `0 HIGH`, **`MEDIUM #1–#5` i `LOW #1–#5` `CLOSED`**, werdykt **`ZATWIERDZALNE`**. Nieblokujące obserwacje: przyciski `Anuluj`/`Zatwierdź zmianę` w `BottomDock` dostają `busy` bez `aiBusy` (akcja i tak blokowana przez `aiBusyRef.current` w `App.tsx`); `handleSaveAs`/`handleExport`/`openProjectNow` chronione wizualnie w `TopBar`/`LeftSidebar`.
+- Weryfikacja live w przeglądarce (`http://127.0.0.1:8000`, `examples/`, bez `GEMINI_API_KEY`): **10/10 kroków `PASS`** (`0` błędów JS/React, `1` spodziewany `HTTP 401 GEMINI_KEY_ERROR`, `0` żądań zewnętrznych, rewizja pozostała `r0`, układ 1-kolumnowy przy `1050×750` i 2-kolumnowy przy `1440×900`).
 
 ## 6. Poza zakresem v0.5
 Chmurowe API AI inne niż opcjonalne Gemini, autonomiczni agenci z dowolnym tool-calling, usuwanie ścian na podstawie wypowiedzi, DOCX/XLSX/ZIP (v0.6), inwentaryzacja różnicowa (v0.7), SQLite/auth/GUGiK (v0.8).

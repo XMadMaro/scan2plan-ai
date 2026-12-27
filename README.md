@@ -1,8 +1,8 @@
-# Scan2Plan AI – v0.4.0 Interactive Editor
+# Scan2Plan AI – v0.5 Audio and AI (baza: v0.4.0 Interactive Editor)
 
 Lokalny (local-first), deterministyczny silnik geometryczny, silnik edycji, lokalny serwer FastAPI oraz interaktywny edytor SVG (React + TypeScript) platformy inwentaryzacji mieszkań **Scan2Plan AI**.
 
-Przepływ (v0.1–v0.3 + **004A** + **004B** + **004C** + **004D**):
+Przepływ (v0.1–v0.5: **004A–004D** + **005A–005D**):
 
 ```text
 archiwalny rzut (PDF / JPG / PNG / DXF) -> import-underlay -> calibrate (2 pkt + cross-check) -> vectorize
@@ -28,7 +28,7 @@ pip install --upgrade pip
 pip install -e ".[web,dev]"
 ```
 
-Uruchomienie pełnego zestawu testów (733 testy: regresja v0.1–v0.4 + propozycje AI 005A + nagrania i Gemini 005B + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`). W świeżej kopii 1 test w `tests/test_scene.py` jest pomijany (`skipped`), bo korzysta z pliku tworzonego w `output/` przez polecenia podkładu poniżej:
+Uruchomienie pełnego zestawu testów backendu (**771 testów**: regresja v0.1–v0.4 + propozycje AI 005A + nagrania i Gemini 005B + API 005C + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`):
 
 ```bash
 pytest -v
@@ -72,9 +72,9 @@ python -m scan2plan export output/underlay_demo/apartment_archival_demo.json --o
 python -m scan2plan validate examples/apartment_invalid.json --report output/validation_invalid.json
 ```
 
-## Notatki głosowe (opcjonalne, wersja w `REVIEW`)
+## Notatki głosowe i asystent AI (opcjonalne, etap v0.5 `ZATWIERDZONY`)
 
-Domyślnie wyłączone. Polecenia wysyłają dane do Google Gemini i są płatne według cennika Google. `transcribe` wysyła dźwięk nagrania, a `propose` treść notatki i listę elementów mieszkania z wymiarami. Reszta programu działa bez nich.
+Domyślnie wyłączone. Polecenia CLI i zakładka **„Notatki / Asystent”** w dolnym panelu edytora (`http://127.0.0.1:8000`) wysyłają dane do Google Gemini wyłącznie na wyraźne polecenie użytkownika (`store: false`, płatne według cennika Google) albo łączą się z lokalnym serwerem Ollama przez loopback (`127.0.0.1:11434`). `transcribe` wysyła dźwięk nagrania, a `propose` treść notatki i listę elementów mieszkania z wymiarami. Reszta programu działa w pełni offline bez nich.
 
 ```bash
 sudo apt install ffmpeg
@@ -88,7 +88,7 @@ python -m scan2plan propose apartment.json transcripts/note_0123456789ab.json --
 python -m scan2plan propose apartment.json --text "Salon ma wysokość 2,75 m." --workspace ~/mieszkanie
 ```
 
-`propose` tylko wyświetla propozycje i pytania. Nie zmienia projektu.
+`propose` i panel „Notatki / Asystent” nigdy nie zapisują ani nie zatwierdzają zmian automatycznie (wymagany świadomy **Podgląd na rzucie** → **Zatwierdź zmianę** / **Odrzuć**).
 
 ## Instalacja i uruchomienie – Windows (PowerShell)
 
@@ -123,8 +123,8 @@ python -m scan2plan triangulate examples\measurements_kamienica.json --output ou
 
 *(Eksport CLI jest transakcyjny – zapis odbywa się przez katalog roboczy, więc błąd generacji nie nadpisuje wcześniej poprawnych plików w `output/`.)*
 
-## Ograniczenia (stan po v0.4.0)
-- Etap **v0.4 (`0.4.0`)** jest ukończony i zatwierdzony (**004A–004D**). Kreator nie dodaje ścian fizycznych ani otworów (robi się to w edytorze po utworzeniu projektu).
+## Ograniczenia (stan po v0.5)
+- Etapy **v0.4 (`0.4.0`, `004A–004D`)** i **v0.5 (`005A–005D`)** są ukończone i zatwierdzone. Kreator nie dodaje ścian fizycznych ani otworów (robi się to w edytorze po utworzeniu projektu).
 - Elementy odrysowane z podkładu mają zawsze stan `archival` i status `unverified`; kreator nie nadaje statusu `approved`.
 - Serwer jest przeznaczony wyłącznie do pracy lokalnej (`127.0.0.1` / `localhost` / `::1`) — bez warstwy autoryzacji nie należy wystawiać go bezpośrednio na publiczny internet.
 - Rasteryzacja wektorowych plików PDF wymaga narzędzia systemowego `pdftoppm` (`poppler-utils`); na Windows bez `pdftoppm` obsługiwany jest fallback dla PDF z osadzonym rastrem lub import PNG/JPG.

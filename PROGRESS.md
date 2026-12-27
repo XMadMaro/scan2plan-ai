@@ -1,8 +1,8 @@
 # PROGRESS.md – Scan2Plan AI
 
-- **Aktualna wersja**: v0.4 – Interactive Editor (`ZATWIERDZONY`, `__version__="0.4.0"` — podetapy **004A–004D** ukończone i odebrane przez użytkownika)
-- **Aktualne zadanie**: `tasks/005-audio-and-ai.md` (v0.5 – Audio and AI) — **005A, 005B i 005C `ZATWIERDZONY`**, **005D `W TOKU`**
-- **Status 005C**: `ZATWIERDZONY` (decyzja użytkownika 2026-12-27; `771 passed, 5 warnings`, audyt i re-audyt read-only `ZATWIERDZALNE`, `0 CRITICAL`/`0 HIGH`, wszystkie `MEDIUM #1–#5` i `LOW #1–#6` `CLOSED`)
+- **Aktualna wersja**: v0.5 – Audio and AI (`ZATWIERDZONY` — podetapy **005A–005D** ukończone i odebrane przez użytkownika; v0.4.0 w release `0.4.0`)
+- **Aktualne zadanie**: brak aktywnego zadania — **etap v0.5 (`tasks/005-audio-and-ai.md`) `ZATWIERDZONY`**; kolejny etap wg `ROADMAP.md`: **v0.6 – Automatic Documentation**
+- **Status 005C i 005D**: `ZATWIERDZONY` (decyzja użytkownika 2026-12-27; `005C` commit `f84bb5b`; `005D`: `31 Vitest`, `tsc -b --noEmit`, `vite build`, `771 passed, 5 warnings`, re-audyt read-only `ZATWIERDZALNE`, przeglądarka live `10/10 PASS` bez klucza API)
 - **Status 005A i 005B**: `ZATWIERDZONY` (decyzja użytkownika 2026-12-27 po live testach: `gemini-3.5-flash-lite` `19/20 PASS`, `0 FAIL`, `0` wycieków wymyślonych wymiarów + `gemini-transcribe-1` na prawdziwym nagraniu `113,4 s` / `2,12 s` / `6/6` liczb zgodnych z dalmierzem; niezależny audyt/re-audyt `f19360f`: 9/9 uwag do kodu zamknięte; `742+ pytest` + `271` testów AI po `e557482`; lokalny Ollama i nagranie 8–10 min pozostają opcjonalne)
 - **Status v0.4**: ZATWIERDZONY (v0.4.0 — **`157 pytest` + `24 Vitest` + `tsc -b` + `vite build`** zielone; niezależne audyty/re-audyty read-only **004A `12/12`, 004B `17/17 + 2/2`, 004C `12/12 + #N1/#N2`, 004D `11/11 + 9/9` CLOSED**; przeglądarka live `0 błędów`)
 
@@ -176,6 +176,13 @@
 - Niezależny audyt i re-audyt read-only `005C`: `0 CRITICAL`, `0 HIGH`, wszystkie uwagi **`MEDIUM #1–#5` oraz `LOW #1–#6` `CLOSED`**, werdykt **`ZATWIERDZALNE`** (3 drobne uwagi nieblokujące zapisane w `tasks/005-audio-and-ai.md`).
 - Dowody `RED -> GREEN`: pierwotne `tests/test_ai_api.py` (`14 failed in 2.37s` → `14 passed` / `763 passed`); testy regresyjne po audycie (`7 failed, 15 passed in 9.99s` → `22 passed in 9.15s`); pełna regresja backendu **`771 passed, 5 warnings in 143.25s`** (`0 failed`, `0 skipped`); OpenAPI: `31` tras, `SHAPELY_LEAK: False`.
 
+## Sesja 2026-12-27 – TASK 005D (`ZATWIERDZONY`)
+- `frontend/src/types/api.ts`, `frontend/src/lib/api.ts`, `frontend/src/lib/labels.ts`: kontrakty DTO v0.5 1:1 z backendem, metoda `PUT` i 8 metod API (`listRecordings`, `importRecording`, `listTranscripts`, `getTranscript`, `updateTranscript`, `transcribeRecording`, `aiPropose`, `aiPreviewProposal`) z `encodeURIComponent` i nagłówkami `X-Scan2Plan-Client` / `Content-Type`, polskie etykiety statusów propozycji AI i deklaracji historycznych. Brak nowych zależności NPM i brak CDN.
+- `frontend/src/components/AssistantPanel.tsx` (nowy), `frontend/src/components/BottomDock.tsx`, `frontend/src/App.tsx`: zakładka **„Notatki / Asystent”** w `BottomDock` (ukrywana przez `hidden={!visible}`, żeby nie tracić szkicu/transkrypcji; `@container` + `@2xl:` dla wąskich okien; lazy-load list dopiero po otwarciu zakładki; osobne stany `geminiModel`/`ollamaModel`, notka `store: false` / `GEMINI_API_KEY` przy `Transkrybuj nagranie (Gemini)`; limit `50 MB` i blokada pliku `0 B`; ochrona `transcriptDirty` + przycisk `Cofnij zmiany`; propagacja `aiBusy`/`aiBusyRef` do `App.tsx`; czyszczenie aktywnego podglądu AI przez `previewSourceProposalId` po `Odrzuć` / `Wyczyść wyniki` / podmianie batcha bez naruszania podglądów z `PropertiesPanel`; `refreshSeqRef` przeciw wyścigom; zero auto-`apply`).
+- Niezależny audyt i re-audyt read-only `005D`: `0 CRITICAL`, `0 HIGH`, wszystkie uwagi **`MEDIUM #1–#5` oraz `LOW #1–#5` `CLOSED`**, werdykt **`ZATWIERDZALNE`**.
+- Dowody pełnych testów: `tsc -b --noEmit` (`0` błędów), `vitest run` (`7` plików, **`31 passed`** w `10.67s`; `AssistantPanel.test.tsx`: `RED` `2 failed, 3 passed` → `GREEN` `5 passed`), `vite build` (`5.47s`, `dist/assets/index-Ct8B8K27.js` `459.71 kB`, `0` zewnętrznych CDN), backend `pytest -q` (**`771 passed, 5 warnings in 142.30s`**).
+- Weryfikacja live w przeglądarce (`http://127.0.0.1:8000`, `examples/`, bez `GEMINI_API_KEY`): **10/10 kroków `PASS`** (`Tekst` / `Nagranie` / `Transkrypcje`, `store: false`, zachowanie szkicu po zwinięciu docka, `Powiększ`/`Zmniejsz`, wymóg modelu Ollama, łagodny alert `401 GEMINI_KEY_ERROR` bez zmiany rewizji `r0`, 1 kolumna przy `1050×750` i 2 kolumny przy `1440×900`, `0` błędów JS/React, `0` żądań spoza `http://127.0.0.1:8000`).
+
 ## Następny krok
-- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `origin/main` na `57f5d08`).
-- **005A, 005B i 005C: `ZATWIERDZONY`** (decyzja użytkownika 2026-12-27). W realizacji: **005D** (panel „Notatki głosowe / Asystent” w `BottomDock`), po którym wykonamy pełne testy (`pytest` + `tsc` + `Vitest` + `vite build` + weryfikacja w przeglądarce).
+- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `origin/main` na `57f5d08`; lokalne commity `f84bb5b` z `005C` oraz zamknięcie `005D` / `v0.5`).
+- **Etap v0.5 (`005A–005D`): `ZATWIERDZONY`** (decyzja użytkownika 2026-12-27). Opcjonalnie przed `v0.6`: `git push origin main`, nagranie 8–10 min, próba z lokalnym Ollama lub wydanie tagu `v0.5.0`. Kolejny etap wg `ROADMAP.md`: **v0.6 – Automatic Documentation**.

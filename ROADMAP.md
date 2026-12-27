@@ -30,11 +30,11 @@ Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — uko�
 - **004C `[ZATWIERDZONY]`**: Frontend `frontend/` (React 19 + TypeScript `strict` + Vite 6 + Tailwind CSS v4 + lokalne prymitywy w konwencji shadcn/ui + Lucide + natywny `<svg>` z `data-*-id`), działanie 100% offline po buildzie, układ 4-panelowy, formularze 11 operacji z obsługą `,`/`.`, wyrównana nakładka `proposed_scene`, `Undo/Redo`, skróty klawiaturowe, ochrona niezapisanych zmian i `EXTERNAL_FILE_CONFLICT`.
 - **004D `[ZATWIERDZONY]`**: Kreator nowego projektu (`draft.py`, oddzielony `Draft` od `Apartment`): Prostokąt / Nieregularny / Dalmierz (triangulacja) / Podkład archiwalny (import PDF·PNG·JPG·DXF → kalibracja 2-punktowa + pomiary kontrolne → obrys wielu pokoi, przyciąganie opcjonalne i domyślnie wyłączone), upload JSON base64 bez `python-multipart`, obrys z podkładu zawsze `archival` + `UNVERIFIED`.
 
-## v0.5 – Audio and AI `[W TOKU]`
+## v0.5 – Audio and AI `[ZATWIERDZONY]`
 - **005A `[ZATWIERDZONY]`**: kontrakty i walidator propozycji AI, adapter Ollama tylko przez loopback (`tasks/005-audio-and-ai.md`).
 - **005B `[ZATWIERDZONY]`**: odczyt nagrań (`ffmpeg`), opcjonalne Gemini z własnym kluczem (domyślnie wyłączone), polecenia `transcribe` i `propose`; zweryfikowane na żywo (`gemini-3.5-flash-lite` `19/19` odpowiedzianych, `gemini-transcribe-1` `113,4 s` / `2,12 s` / `6/6` liczb).
 - **005C `[ZATWIERDZONY]`**: 8 endpointów FastAPI (import/lista nagrań, transkrypcja/edycja, propozycje AI i `register_preview` na bieżącej rewizji; re-audyt `ZATWIERDZALNE`, `771 passed`).
-- **005D `[W TOKU]`**: panel asystenta w `BottomDock`.
+- **005D `[ZATWIERDZONY]`**: panel „Notatki / Asystent” w `BottomDock` (`31 Vitest`, `tsc`/`vite build`, `771 pytest`, re-audyt `ZATWIERDZALNE`, przeglądarka live `10/10 PASS` bez klucza API).
 - Nagrania głosowe i audio z filmów.
 - Lokalny LLM (Ollama); lokalna transkrypcja (`faster-whisper`) do decyzji.
 - Structured JSON, powiązanie wypowiedzi z elementami, propozycje operacji i zatwierdzanie przez użytkownika.
