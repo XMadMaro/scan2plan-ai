@@ -1,6 +1,6 @@
 # TASK 005 – Audio and AI (v0.5)
 
-**Status:** **005A `REVIEW`** i **005B `REVIEW`** (implementacja gotowa, po niezależnym audycie read-only; re-audyt commitu `f19360f`: 9/9 uwag do kodu zamknięte); 005C–005D `NIEROZPOCZĘTE` – wymagają osobnej zgody użytkownika.
+**Status:** **005A `ZATWIERDZONY`**, **005B `ZATWIERDZONY`** (odebrane przez użytkownika 2026-12-27 po re-audycie `f19360f` i próbach live `gemini-3.5-flash-lite` + `gemini-transcribe-1`); **005C `W TOKU`**; 005D `NIEROZPOCZĘTE`.
 
 ## 1. Cel etapu v0.5
 Notatka głosowa lub tekstowa z inwentaryzacji → transkrypcja → propozycje typowanych operacji edycji → podgląd → decyzja człowieka. Aplikacja działa w pełni bez modelu AI. Jedynym źródłem prawdy pozostaje `Apartment`; AI niczego nie zapisuje, nie zatwierdza i nie liczy.
@@ -9,9 +9,9 @@ Notatka głosowa lub tekstowa z inwentaryzacji → transkrypcja → propozycje t
 
 | Podetap | Zakres | Nowe zależności | Status |
 |---|---|---|---|
-| **005A** | Kontrakty propozycji AI, walidator semantyczny, deklaracje historyczne, protokół `ProposalExtractor`, adapter Ollama tylko przez loopback | brak | `REVIEW` |
-| **005B** | `audio.py`: walidacja pliku, dekodowanie przez systemowy `ffmpeg` (`shell=False`), limity czasu i pamięci, zapis tylko w `--workspace`; opcjonalne Gemini (transkrypcja i propozycje); polecenia `transcribe` i `propose` | brak | `REVIEW` |
-| **005C** | Endpointy FastAPI: import audio, transkrypcja, generowanie propozycji, powiązanie z `EditSession.preview`; izolacja `--workspace` i nagłówków jak w 004B | brak | `NIEROZPOCZĘTE` |
+| **005A** | Kontrakty propozycji AI, walidator semantyczny, deklaracje historyczne, protokół `ProposalExtractor`, adapter Ollama tylko przez loopback | brak | `ZATWIERDZONY` |
+| **005B** | `audio.py`: walidacja pliku, dekodowanie przez systemowy `ffmpeg` (`shell=False`), limity czasu i pamięci, zapis tylko w `--workspace`; opcjonalne Gemini (transkrypcja i propozycje); polecenia `transcribe` i `propose` | brak | `ZATWIERDZONY` |
+| **005C** | Endpointy FastAPI: import audio, transkrypcja, generowanie propozycji, powiązanie z `EditSession.preview`; izolacja `--workspace` i nagłówków jak w 004B | brak | `W TOKU` |
 | **005D** | Panel „Notatki głosowe / Asystent” w `BottomDock`: import, transkrypcja, pytania, `Podgląd na rzucie` → `Zatwierdź` / `Odrzuć`, bez automatycznego `apply` | do sprawdzenia | `NIEROZPOCZĘTE` |
 
 ## 3. TASK 005A – co powstało
@@ -138,7 +138,7 @@ Audyt read-only commitu `2062e60`: 0 CRITICAL, 0 HIGH, 4 MEDIUM, 6 LOW. Uwagi 1�
 | 7 | Tagi `llama3-cloud:latest`, `llama3:cloud-preview` | Odrzucane po nazwie |
 | 8 | Dwa równoczesne zapisy transkrypcji | Nazwa jest rezerwowana przez wyłączne utworzenie pliku |
 | 9 | Cyfry spoza ASCII | Nie są dowodem → pytanie |
-| 10 | Brak próby z prawdziwym modelem | Otwarte, wymaga klucza użytkownika; sprawdzić też nagranie 8–10 min |
+| 10 | Brak próby z prawdziwym modelem | Zamknięte dla Gemini (2026-12-27): `gemini-3.5-flash-lite` `19/19` odpowiedzianych (`0` wycieków) + `gemini-transcribe-1` `113,4 s` / `2,12 s` / `6/6` liczb z dalmierza; nagranie 8–10 min i lokalny Ollama opcjonalnie później |
 
 - **Bez zmian:** limit pamięci `ffmpeg` nadal jest nakładany tuż po starcie procesu (część uwagi 4). `preexec_fn` nie jest bezpieczne w programie z wątkami, a `ffmpeg` nie zajmuje wcześniej dużej pamięci.
 - **Do 005C:** `propose` używa `base_revision=0`, bo CLI nie ma sesji; API musi przekazywać bieżącą rewizję z `EditSession`. Podczas zapisu transkrypcji przez chwilę istnieje pusty plik, więc równoległy odczyt w API nie może uznać go za uszkodzoną transkrypcję (`LOW` z re-audytu).

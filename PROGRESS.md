@@ -1,8 +1,8 @@
 # PROGRESS.md – Scan2Plan AI
 
 - **Aktualna wersja**: v0.4 – Interactive Editor (`ZATWIERDZONY`, `__version__="0.4.0"` — podetapy **004A–004D** ukończone i odebrane przez użytkownika)
-- **Aktualne zadanie**: `tasks/005-audio-and-ai.md` (v0.5 – Audio and AI) — **005A i 005B `REVIEW`**, 005C–005D nierozpoczęte
-- **Status 005A i 005B**: `REVIEW` — `732 passed, 1 skipped` (+ `24 Vitest` z commitu `4ed47b0`, frontend bez zmian); niezależny audyt read-only commitu `2062e60`: 0 CRITICAL, 0 HIGH, 4 MEDIUM, 6 LOW – re-audyt `f19360f`: 9/9 uwag do kodu zamknięte; brak próby z prawdziwym modelem (Ollama ani Gemini)
+- **Aktualne zadanie**: `tasks/005-audio-and-ai.md` (v0.5 – Audio and AI) — **005A i 005B `ZATWIERDZONY`**, **005C `W TOKU`**, 005D nierozpoczęte
+- **Status 005A i 005B**: `ZATWIERDZONY` (decyzja użytkownika 2026-12-27 po live testach: `gemini-3.5-flash-lite` `19/20 PASS`, `0 FAIL`, `0` wycieków wymyślonych wymiarów + `gemini-transcribe-1` na prawdziwym nagraniu `113,4 s` / `2,12 s` / `6/6` liczb zgodnych z dalmierzem; niezależny audyt/re-audyt `f19360f`: 9/9 uwag do kodu zamknięte; `742+ pytest` + `271` testów AI po `e557482`; lokalny Ollama i nagranie 8–10 min pozostają opcjonalne)
 - **Status v0.4**: ZATWIERDZONY (v0.4.0 — **`157 pytest` + `24 Vitest` + `tsc -b` + `vite build`** zielone; niezależne audyty/re-audyty read-only **004A `12/12`, 004B `17/17 + 2/2`, 004C `12/12 + #N1/#N2`, 004D `11/11 + 9/9` CLOSED**; przeglądarka live `0 błędów`)
 
 ## Wykonane funkcje
@@ -166,6 +166,8 @@
 - Po baseline dodano 2 reguły w `SYSTEM_PROMPT` (`update_wall` przy `wall_ids` oraz zakaz placeholderów `0`) — testy AI i benchmarku: **`271 passed in 37.96s`**.
 - **Weryfikacja live po poprawce `e557482`** (`text_gemini_gemini-3.5-flash-lite_20261227_064205.json`, `--delay 4.5`): **`19/20 PASS` (`19/19` odpowiedzianych, `100%`), `0 FAIL`, `0 HTTP 429`, `0` wycieków wymyślonych wymiarów** (4 próby zatrzymane przez walidator: `c11`, `c12`, `c15`, `c16`); jedyny brak to chwilowe `HTTP 503` na `c02` (wcześniej `PASS`). `c07` przeszedł jako `update_wall` (`wall_ext_west_salon`, `0.42`), a `c13` jako `clarification` (`raw_proposals: []`, `0` prób wymyśleń).
 
+- **Weryfikacja live `gemini-transcribe-1` (2026-12-27, poza repo Git):** prawdziwy plik `.mp4` z telefonu (`126,4 MB`, `113,4 s`, `hevc 1280×720` + `aac 48 kHz stereo`) → `ffmpeg` odrzucił obraz (`-vn`), transkrypcja w `2,12 s`, `cyfry: tak`, **`6/6` liczb zgodnych z pomiarem laserowym (`0%` błędów liczbowych)**; 1 literówka w słowie branżowym potwierdza sens ręcznego przeglądu tekstu przed `propose`. Treść nagrania i transkrypcji pozostaje poza publicznym repo.
+
 ## Następny krok
-- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `origin/main` na `910e781`, lokalne commity do ewentualnego wypchnięcia: `e557482` + wpis wyników).
-- Odbiór **005A i 005B**: opcjonalne porównanie z `gemini-3.1-flash-lite` (z `--delay 4.5`) / lokalnym Ollama oraz próba `transcribe` (`gemini-transcribe-1`) na prawdziwym nagraniu głosowym z telefonu (`~/scan2plan_test/recordings/`). **005C** dopiero po osobnej zgodzie użytkownika.
+- Repozytorium jest publiczne: `https://github.com/XMadMaro/scan2plan-ai` (release `v0.4.0`, `origin/main` na `b140ea2`).
+- **005A i 005B: `ZATWIERDZONY`** (decyzja użytkownika 2026-12-27). W realizacji: **005C** (endpointy FastAPI audio/transkrypcji/propozycji powiązane z `EditSession.preview`). Opcjonalnie później: nagranie 8–10 min i próba z lokalnym Ollama.

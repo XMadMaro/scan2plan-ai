@@ -31,9 +31,10 @@ Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — uko�
 - **004D `[ZATWIERDZONY]`**: Kreator nowego projektu (`draft.py`, oddzielony `Draft` od `Apartment`): Prostokąt / Nieregularny / Dalmierz (triangulacja) / Podkład archiwalny (import PDF·PNG·JPG·DXF → kalibracja 2-punktowa + pomiary kontrolne → obrys wielu pokoi, przyciąganie opcjonalne i domyślnie wyłączone), upload JSON base64 bez `python-multipart`, obrys z podkładu zawsze `archival` + `UNVERIFIED`.
 
 ## v0.5 – Audio and AI `[W TOKU]`
-- **005A `[REVIEW]`**: kontrakty i walidator propozycji AI, adapter Ollama tylko przez loopback (`tasks/005-audio-and-ai.md`).
-- **005B `[REVIEW]`**: odczyt nagrań (`ffmpeg`), opcjonalne Gemini z własnym kluczem (domyślnie wyłączone), polecenia `transcribe` i `propose`.
-- **005C–005D `[NIEROZPOCZĘTE]`**: endpointy FastAPI, panel asystenta.
+- **005A `[ZATWIERDZONY]`**: kontrakty i walidator propozycji AI, adapter Ollama tylko przez loopback (`tasks/005-audio-and-ai.md`).
+- **005B `[ZATWIERDZONY]`**: odczyt nagrań (`ffmpeg`), opcjonalne Gemini z własnym kluczem (domyślnie wyłączone), polecenia `transcribe` i `propose`; zweryfikowane na żywo (`gemini-3.5-flash-lite` `19/19` odpowiedzianych, `gemini-transcribe-1` `113,4 s` / `2,12 s` / `6/6` liczb).
+- **005C `[W TOKU]`**: endpointy FastAPI (import audio, transkrypcja, propozycje powiązane z `EditSession.preview`).
+- **005D `[NIEROZPOCZĘTE]`**: panel asystenta w `BottomDock`.
 - Nagrania głosowe i audio z filmów.
 - Lokalny LLM (Ollama); lokalna transkrypcja (`faster-whisper`) do decyzji.
 - Structured JSON, powiązanie wypowiedzi z elementami, propozycje operacji i zatwierdzanie przez użytkownika.
