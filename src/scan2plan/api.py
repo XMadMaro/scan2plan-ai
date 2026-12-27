@@ -67,7 +67,13 @@ from scan2plan.draft import (
     preview_triangulate_draft,
     preview_vectorize_draft,
 )
+from scan2plan.docs_api import create_docs_router
+from scan2plan.documentation import DocsDependencyError, DocumentationError
+from scan2plan.docx_export import DocxVerificationError
 from scan2plan.dxf_export import DxfVerificationError, ExportBlockedError, export_dxf
+from scan2plan.package_export import ZipVerificationError
+from scan2plan.photo_pdf_export import PhotoPdfError, PhotoPdfVerificationError
+from scan2plan.xlsx_export import XlsxVerificationError
 from scan2plan.dxf_import import DxfImportError, extract_dxf_segments
 from scan2plan.edit_history import (
     EditSession,
@@ -1257,6 +1263,34 @@ def create_app(
     async def _handle_llm_adapter(_request: Request, exc: LlmAdapterError) -> JSONResponse:
         return _error_json(502, "LLM_ADAPTER_ERROR", _sanitize_error_message(str(exc), store.root))
 
+    @app.exception_handler(DocsDependencyError)
+    async def _handle_docs_dep(_request: Request, exc: DocsDependencyError) -> JSONResponse:
+        return _error_json(501, "DOCS_DEPENDENCY_MISSING", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(DocumentationError)
+    async def _handle_documentation_error(_request: Request, exc: DocumentationError) -> JSONResponse:
+        return _error_json(422, "DOCUMENTATION_ERROR", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(PhotoPdfError)
+    async def _handle_photo_pdf_error(_request: Request, exc: PhotoPdfError) -> JSONResponse:
+        return _error_json(422, "PHOTO_ERROR", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(XlsxVerificationError)
+    async def _handle_xlsx_verify(_request: Request, exc: XlsxVerificationError) -> JSONResponse:
+        return _error_json(500, "XLSX_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(DocxVerificationError)
+    async def _handle_docx_verify(_request: Request, exc: DocxVerificationError) -> JSONResponse:
+        return _error_json(500, "DOCX_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(PhotoPdfVerificationError)
+    async def _handle_photo_pdf_verify(_request: Request, exc: PhotoPdfVerificationError) -> JSONResponse:
+        return _error_json(500, "PHOTO_PDF_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(ZipVerificationError)
+    async def _handle_zip_verify(_request: Request, exc: ZipVerificationError) -> JSONResponse:
+        return _error_json(500, "ZIP_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root))
+
     @app.exception_handler(ValueError)
     async def _handle_value_error(_request: Request, exc: ValueError) -> JSONResponse:
         return _error_json(
@@ -2008,6 +2042,17 @@ def create_app(
                     can_apply=bound_preview.can_apply,
                 )
             return assessment
+
+    # Documentation dossier, sanitized photo attachments & DOCX/XLSX/photo-PDF/ZIP exports (v0.6 – TASK 006C)
+    app.include_router(
+        create_docs_router(
+            store=store,
+            lock=lock,
+            get_session_or_404=_get_session_or_404,
+            decode_base64_upload=_decode_base64_upload,
+            sanitize_download_stem=_sanitize_download_stem,
+        )
+    )
 
     # Optional static frontend SPA serving (for 004C built bundle; never shadows /api/*)
     if dist_root is not None:

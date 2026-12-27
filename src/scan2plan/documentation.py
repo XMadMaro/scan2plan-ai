@@ -182,7 +182,12 @@ def _validate_safe_relative_path(raw_path: str, label: str = "ścieżka") -> str
     normalized = raw_path.strip().replace("\\", "/")
     if normalized.startswith("/") or ".." in normalized.split("/"):
         raise DocumentationError(f"Pole '{label}' nie może być ścieżką bezwzględną ani zawierać '..'.")
-    return normalized
+    import posixpath
+
+    collapsed = posixpath.normpath(normalized)
+    if collapsed in ("", ".", "..") or collapsed.startswith("/") or ".." in collapsed.split("/"):
+        raise DocumentationError(f"Nieprawidłowa znormalizowana ścieżka '{label}'.")
+    return collapsed
 
 
 def dossier_filename_for_path(linked_relative_path: str) -> str:

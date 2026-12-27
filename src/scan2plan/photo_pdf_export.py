@@ -17,6 +17,7 @@ import math
 import os
 import stat
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -489,7 +490,7 @@ def _draw_photo_slot(
     footer_line = _fit_single_line(
         pdf,
         sanitize_xml_text(
-            f"Data: {taken} | {cleaned.width_px}x{cleaned.height_px} px | SHA-256 (oryg.): {photo.sha256[:16]}"
+            f"Data: {taken} | {cleaned.width_px}x{cleaned.height_px} px | SHA-256: {photo.sha256[:16]}"
         ),
         font_reg,
         6.8,
@@ -574,6 +575,7 @@ def export_photo_pdf(
     linked_relative_path: str | None = None,
     revision: int = 0,
     generated_at_utc: str | None = None,
+    preloaded_sanitized_photos: Mapping[str, SanitizedPhoto] | None = None,
 ) -> PhotoPdfVerificationResult:
     """Export an audited A4 photo documentation PDF with EXIF/GPS/XMP/IPTC stripped from all images."""
     ctx = build_documentation_context(
@@ -589,12 +591,20 @@ def export_photo_pdf(
     # Pre-validate and sanitize ALL photos BEFORE touching the output file.
     prepared_photos: list[tuple[PhotoAttachment, SanitizedPhoto]] = []
     if ctx.dossier.photos:
-        if photo_root is None:
-            raise PhotoPdfError("Wymagany jest katalog 'photo_root' do bezpiecznego odczytu zdjęć.")
         for photo in ctx.dossier.photos:
-            resolved = _resolve_photo_file(photo_root, photo.relative_path)
-            raw_bytes = _read_photo_bounded(resolved)
-            cleaned = sanitize_photo_bytes(raw_bytes)
+            if (
+                preloaded_sanitized_photos is not None
+                and photo.photo_id in preloaded_sanitized_photos
+            ):
+                cleaned = preloaded_sanitized_photos[photo.photo_id]
+            else:
+                if photo_root is None:
+                    raise PhotoPdfError(
+                        "Wymagany jest katalog 'photo_root' do bezpiecznego odczytu zdjęć."
+                    )
+                resolved = _resolve_photo_file(photo_root, photo.relative_path)
+                raw_bytes = _read_photo_bounded(resolved)
+                cleaned = sanitize_photo_bytes(raw_bytes)
             prepared_photos.append((photo, cleaned))
 
     font_reg, font_bold = _ensure_unicode_fonts()

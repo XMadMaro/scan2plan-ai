@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import shutil
 import sys
 import tempfile
@@ -725,6 +727,192 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_optional_scale(raw: str | None) -> int | None:
+    if raw is None or not raw.strip():
+        return None
+    cleaned = raw.strip().lower()
+    if cleaned.startswith("1:"):
+        cleaned = cleaned[2:]
+    if cleaned not in ("20", "50", "100"):
+        raise ValueError(f"Nieobsługiwana skala '{raw}'. Dozwolone: 1:20, 1:50, 1:100.")
+    return int(cleaned)
+
+
+def _load_cli_dossier(dossier_arg: str | None):
+    from scan2plan.documentation import DocumentationDossier
+
+    if not dossier_arg:
+        return None
+    dpath = Path(dossier_arg)
+    if not dpath.is_file():
+        raise FileNotFoundError(f"Plik dossier nie istnieje: '{dpath}'.")
+    return DocumentationDossier.model_validate_json(dpath.read_bytes())
+
+
+def _sanitize_cli_stem(project_id: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", project_id.strip()).strip("._")
+    return cleaned or "scan2plan_export"
+
+
+def _cmd_export_docs(args: argparse.Namespace) -> int:
+    from scan2plan.documentation import DocsDependencyError, DocumentationError
+    from scan2plan.docx_export import DocxVerificationError, export_docx
+    from scan2plan.photo_pdf_export import PhotoPdfError, PhotoPdfVerificationError, export_photo_pdf
+    from scan2plan.xlsx_export import XlsxVerificationError, export_xlsx
+
+    try:
+        input_path = Path(args.input_file)
+        apartment, report = load_and_validate_json(input_path)
+    except (OSError, ValidationError, ValueError) as exc:
+        print(f"BŁĄD: Nie udało się wczytać modelu mieszkania: {exc}", file=sys.stderr)
+        return 1
+    if not report.is_valid:
+        print(
+            f"BŁĄD: Eksport dokumentacji zablokowany przez {report.error_count} błędów walidacji.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        dossier = _load_cli_dossier(args.dossier)
+        out_dir = Path(args.output)
+        photo_root = Path(args.photo_root) if args.photo_root else input_path.resolve().parent
+        stem = _sanitize_cli_stem(apartment.project_id)
+        linked_name = dossier.linked_relative_path if dossier is not None else input_path.name
+        fmt = args.format
+
+        # Stage all artifacts in a temp directory first so partial failures never overwrite valid outputs.
+        staged: list[tuple[Path, str]] = []
+        with tempfile.TemporaryDirectory(prefix="scan2plan_docs_") as stage_dir_str:
+            stage = Path(stage_dir_str)
+            if fmt in ("all", "docx"):
+                fname = f"{stem}_karta_lokalu.docx"
+                r = export_docx(
+                    apartment,
+                    stage / fname,
+                    dossier,
+                    linked_relative_path=linked_name,
+                    include_floor_plan=not args.no_floor_plan,
+                )
+                staged.append((r.path, fname))
+            if fmt in ("all", "xlsx"):
+                fname = f"{stem}_zestawienie.xlsx"
+                r = export_xlsx(
+                    apartment,
+                    stage / fname,
+                    dossier,
+                    linked_relative_path=linked_name,
+                )
+                staged.append((r.path, fname))
+            if fmt in ("all", "photos_pdf"):
+                fname = f"{stem}_dokumentacja_foto.pdf"
+                r = export_photo_pdf(
+                    apartment,
+                    stage / fname,
+                    dossier,
+                    photo_root=photo_root,
+                    linked_relative_path=linked_name,
+                )
+                staged.append((r.path, fname))
+
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for staged_path, fname in staged:
+                target = out_dir / fname
+                fd, tmp_name = tempfile.mkstemp(dir=out_dir, prefix=f".{fname}.", suffix=".tmp")
+                tmp_path = Path(tmp_name)
+                try:
+                    os.close(fd)
+                    shutil.copyfile(staged_path, tmp_path)
+                    os.replace(tmp_path, target)
+                except BaseException:
+                    tmp_path.unlink(missing_ok=True)
+                    raise
+                print(f"OK: {target}")
+        return 0
+    except (
+        DocsDependencyError,
+        DocumentationError,
+        ExportBlockedError,
+        GeometryError,
+        PhotoPdfError,
+        XlsxVerificationError,
+        DocxVerificationError,
+        PhotoPdfVerificationError,
+        PdfFontError,
+        OSError,
+        ValidationError,
+        ValueError,
+    ) as exc:
+        print(f"BŁĄD eksportu dokumentacji: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_export_package(args: argparse.Namespace) -> int:
+    from scan2plan.documentation import DocsDependencyError, DocumentationError
+    from scan2plan.docx_export import DocxVerificationError
+    from scan2plan.package_export import ZipVerificationError, export_documentation_package
+    from scan2plan.photo_pdf_export import PhotoPdfError, PhotoPdfVerificationError
+    from scan2plan.xlsx_export import XlsxVerificationError
+
+    try:
+        input_path = Path(args.input_file)
+        apartment, report = load_and_validate_json(input_path)
+    except (OSError, ValidationError, ValueError) as exc:
+        print(f"BŁĄD: Nie udało się wczytać modelu mieszkania: {exc}", file=sys.stderr)
+        return 1
+    if not report.is_valid:
+        print(
+            f"BŁĄD: Eksport paczki ZIP zablokowany przez {report.error_count} błędów walidacji.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        dossier = _load_cli_dossier(args.dossier)
+        scale = _parse_optional_scale(args.scale)
+        in_parent = input_path.resolve().parent
+        photo_root = Path(args.photo_root) if args.photo_root else in_parent
+        linked_name = dossier.linked_relative_path if dossier is not None else input_path.name
+        res = export_documentation_package(
+            apartment,
+            Path(args.output),
+            dossier,
+            photo_root=photo_root,
+            linked_relative_path=linked_name,
+            pdf_scale=scale,
+            paper_size=args.paper,
+            underlay_base_dir=in_parent,
+            allowed_root=photo_root,
+            include_docx=not args.no_docx,
+            include_xlsx=not args.no_xlsx,
+            include_photo_pdf=not args.no_photo_pdf,
+            include_floor_plan_in_docx=not args.no_floor_plan,
+        )
+        print(f"ZIP OK: {res.path} (plików: {res.entry_count}, CRC OK: {res.crc_ok})")
+        return 0
+    except (
+        DocsDependencyError,
+        DocumentationError,
+        ExportBlockedError,
+        GeometryError,
+        DxfVerificationError,
+        PdfFontError,
+        PdfScaleOverflowError,
+        PdfVerificationError,
+        SvgVerificationError,
+        PhotoPdfError,
+        XlsxVerificationError,
+        DocxVerificationError,
+        PhotoPdfVerificationError,
+        ZipVerificationError,
+        OSError,
+        ValidationError,
+        ValueError,
+    ) as exc:
+        print(f"BŁĄD eksportu paczki ZIP: {exc}", file=sys.stderr)
+        return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create top-level CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -882,6 +1070,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="Opcjonalna ścieżka do zbudowanego katalogu frontend/dist.",
     )
     serve_parser.set_defaults(func=_cmd_serve)
+
+    export_docs_parser = subparsers.add_parser(
+        "export-docs",
+        help="Wygeneruj robocze dokumenty DOCX, XLSX i PDF foto (opcjonalna grupa [docs]).",
+    )
+    export_docs_parser.add_argument("input_file", help="Ścieżka do pliku JSON modelu mieszkania.")
+    export_docs_parser.add_argument("--output", "-o", required=True, help="Katalog wyjściowy.")
+    export_docs_parser.add_argument("--dossier", default=None, help="Opcjonalny plik DocumentationDossier JSON.")
+    export_docs_parser.add_argument(
+        "--photo-root", default=None, help="Katalog główny dla zdjęć z dossier (domyślnie katalog projektu)."
+    )
+    export_docs_parser.add_argument(
+        "--format",
+        choices=("all", "docx", "xlsx", "photos_pdf"),
+        default="all",
+        help="Zakres generowanych dokumentów (domyślnie all).",
+    )
+    export_docs_parser.add_argument("--no-floor-plan", action="store_true", help="Pomiń rzut 2D w DOCX.")
+    export_docs_parser.set_defaults(func=_cmd_export_docs)
+
+    export_pkg_parser = subparsers.add_parser(
+        "export-package",
+        help="Wygeneruj transakcyjną paczkę ZIP z manifestem SHA-256 i testzip().",
+    )
+    export_pkg_parser.add_argument("input_file", help="Ścieżka do pliku JSON modelu mieszkania.")
+    export_pkg_parser.add_argument("--output", "-o", required=True, help="Docelowa ścieżka pliku .zip.")
+    export_pkg_parser.add_argument("--dossier", default=None, help="Opcjonalny plik DocumentationDossier JSON.")
+    export_pkg_parser.add_argument(
+        "--photo-root", default=None, help="Katalog główny dla zdjęć/podkładów (domyślnie katalog projektu)."
+    )
+    export_pkg_parser.add_argument("--scale", default=None, help="Opcjonalna skala PDF: 1:20, 1:50 lub 1:100.")
+    export_pkg_parser.add_argument("--paper", choices=("A4", "A3"), default="A4", help="Format arkusza PDF.")
+    export_pkg_parser.add_argument("--no-docx", action="store_true", help="Pomiń kartę DOCX w paczce.")
+    export_pkg_parser.add_argument("--no-xlsx", action="store_true", help="Pomiń zestawienie XLSX w paczce.")
+    export_pkg_parser.add_argument("--no-photo-pdf", action="store_true", help="Pomiń PDF foto w paczce.")
+    export_pkg_parser.add_argument("--no-floor-plan", action="store_true", help="Pomiń rzut 2D w DOCX.")
+    export_pkg_parser.set_defaults(func=_cmd_export_package)
 
     return parser
 

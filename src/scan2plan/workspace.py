@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import re
 import stat
 import tempfile
@@ -24,6 +25,12 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from scan2plan.ai_proposals import FieldNoteTranscript
+from scan2plan.documentation import (
+    ALLOWED_PHOTO_EXTENSIONS,
+    MAX_PHOTO_UPLOAD_BYTES,
+    DocumentationDossier,
+    dossier_filename_for_path,
+)
 from scan2plan.models import Apartment
 from scan2plan.underlay_import import compute_file_sha256
 from scan2plan.validation import validate_apartment
@@ -32,6 +39,7 @@ MAX_PROJECT_JSON_BYTES: int = 20 * 1024 * 1024  # 20 MB safety guard
 MAX_UNDERLAY_UPLOAD_BYTES: int = 25 * 1024 * 1024  # 25 MB safety guard
 MAX_RECORDING_UPLOAD_BYTES: int = 50 * 1024 * 1024  # 50 MB safety guard for JSON base64 upload
 MAX_TRANSCRIPT_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
+MAX_DOSSIER_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
 ALLOWED_UNDERLAY_EXTENSIONS: frozenset[str] = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".dxf"})
 ALLOWED_RECORDING_EXTENSIONS: frozenset[str] = frozenset(
     {".m4a", ".mp3", ".wav", ".ogg", ".opus", ".flac", ".aac", ".amr", ".webm", ".mp4", ".mov", ".mkv", ".3gp"}
@@ -902,38 +910,46 @@ class WorkspaceStore:
         results.sort(key=lambda item: item.relative_path)
         return results
 
-    def save_recording_upload_tracked(
+    def _save_binary_upload_tracked(
         self,
         raw_filename: str,
         payload_bytes: bytes,
         *,
-        subdir: str = "recordings",
+        subdir: str,
+        allowed_extensions: frozenset[str],
+        max_bytes: int,
+        label_genitive: str,
+        code_prefix: str,
+        unsupported_hint: str,
+        fallback_stem: str,
+        too_large_hint: str = "",
     ) -> tuple[Path, bool]:
-        """Atomically save a recording upload strictly inside `workspace/<subdir>/`."""
-        cleaned = _reject_unsafe_raw_string(raw_filename, "nazwa pliku nagrania")
+        """Shared atomic, deduplicated, symlink-safe binary upload helper for recordings/photos."""
+        cleaned = _reject_unsafe_raw_string(raw_filename, f"nazwa pliku {label_genitive}")
         if "/" in cleaned or "\\" in cleaned or ".." in cleaned or ":" in cleaned:
             raise WorkspaceSecurityError(
                 "PATH_TRAVERSAL",
-                "Nazwa przesyłanego pliku nagrania nie może zawierać ścieżek ani '..'.",
+                f"Nazwa przesyłanego pliku {label_genitive} nie może zawierać ścieżek ani '..'.",
             )
         ext = Path(cleaned).suffix.lower()
-        if ext not in ALLOWED_RECORDING_EXTENSIONS:
+        if ext not in allowed_extensions:
             raise WorkspaceError(
-                "RECORDING_UNSUPPORTED_FORMAT",
-                f"Nieobsługiwany format nagrania '{ext or '(brak)'}'. "
-                "Dozwolone: M4A, MP3, WAV, OGG/Opus, FLAC, AAC, AMR, WebM, MP4, MOV, MKV, 3GP.",
+                f"{code_prefix}_UNSUPPORTED_FORMAT",
+                f"Nieobsługiwany format {label_genitive} '{ext or '(brak)'}'. {unsupported_hint}",
             )
         if not payload_bytes:
-            raise WorkspaceError("RECORDING_EMPTY_FILE", "Przesłany plik nagrania jest pusty.")
-        if len(payload_bytes) > MAX_RECORDING_UPLOAD_BYTES:
+            raise WorkspaceError(
+                f"{code_prefix}_EMPTY_FILE",
+                f"Przesłany plik {label_genitive} jest pusty.",
+            )
+        if len(payload_bytes) > max_bytes:
             raise WorkspaceSecurityError(
                 "FILE_TOO_LARGE",
-                f"Plik nagrania przekracza maksymalny limit przesyłania przez API "
-                f"({MAX_RECORDING_UPLOAD_BYTES // (1024 * 1024)} MB). "
-                "Większy plik umieść w katalogu roboczym i zaimportuj przez ścieżkę.",
+                f"Plik {label_genitive} przekracza maksymalny limit przesyłania przez API "
+                f"({max_bytes // (1024 * 1024)} MB).{too_large_hint}",
             )
 
-        stem = _SAFE_UNDERLAY_NAME_RE.sub("_", Path(cleaned).stem).strip("._") or "recording"
+        stem = _SAFE_UNDERLAY_NAME_RE.sub("_", Path(cleaned).stem).strip("._") or fallback_stem
         safe_stem = stem[:80]
         full_sha = hashlib.sha256(payload_bytes).hexdigest()
         safe_name = f"{safe_stem}_{full_sha[:8]}{ext}"
@@ -945,12 +961,12 @@ class WorkspaceStore:
         except FileExistsError as exc:
             raise WorkspaceSecurityError(
                 "INVALID_FILE_TYPE",
-                "Katalog docelowy na nagrania w przestrzeni roboczej jest zwykłym plikiem.",
+                f"Katalog docelowy '{subdir}' w przestrzeni roboczej jest zwykłym plikiem.",
             ) from exc
         except OSError as exc:
             raise WorkspaceError(
                 "IO_ERROR",
-                "Nie udało się utworzyć katalogu na nagrania w przestrzeni roboczej.",
+                f"Nie udało się utworzyć katalogu '{subdir}' w przestrzeni roboczej.",
             ) from exc
         _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
 
@@ -969,9 +985,50 @@ class WorkspaceStore:
         _write_atomic(
             target,
             payload_bytes,
-            "Nie udało się bezpiecznie zapisać pliku nagrania w katalogu roboczym.",
+            f"Nie udało się bezpiecznie zapisać pliku {label_genitive} w katalogu roboczym.",
         )
         return target, True
+
+    def save_recording_upload_tracked(
+        self,
+        raw_filename: str,
+        payload_bytes: bytes,
+        *,
+        subdir: str = "recordings",
+    ) -> tuple[Path, bool]:
+        """Atomically save a recording upload strictly inside `workspace/<subdir>/`."""
+        return self._save_binary_upload_tracked(
+            raw_filename,
+            payload_bytes,
+            subdir=subdir,
+            allowed_extensions=ALLOWED_RECORDING_EXTENSIONS,
+            max_bytes=MAX_RECORDING_UPLOAD_BYTES,
+            label_genitive="nagrania",
+            code_prefix="RECORDING",
+            unsupported_hint="Dozwolone: M4A, MP3, WAV, OGG/Opus, FLAC, AAC, AMR, WebM, MP4, MOV, MKV, 3GP.",
+            fallback_stem="recording",
+            too_large_hint=" Większy plik umieść w katalogu roboczym i zaimportuj przez ścieżkę.",
+        )
+
+    def save_photo_upload_tracked(
+        self,
+        raw_filename: str,
+        payload_bytes: bytes,
+        *,
+        subdir: str = "photos",
+    ) -> tuple[Path, bool]:
+        """Atomically save a sanitized photo strictly inside `workspace/<subdir>/`."""
+        return self._save_binary_upload_tracked(
+            raw_filename,
+            payload_bytes,
+            subdir=subdir,
+            allowed_extensions=ALLOWED_PHOTO_EXTENSIONS,
+            max_bytes=MAX_PHOTO_UPLOAD_BYTES,
+            label_genitive="zdjęcia",
+            code_prefix="PHOTO",
+            unsupported_hint="Dozwolone: JPG, JPEG, PNG, WEBP.",
+            fallback_stem="photo",
+        )
 
     def list_transcripts(self) -> list[TranscriptSummary]:
         """List saved transcripts inside `workspace/transcripts/`, skipping 0-byte reserved files."""
@@ -1059,3 +1116,117 @@ class WorkspaceStore:
         _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
         _write_atomic(target, payload_bytes, "Nie udało się zapisać poprawionej transkrypcji.")
         return target, updated
+
+    # -----------------------------------------------------------------------
+    # Documentation dossiers & photo cleanup (v0.6 – TASK 006C)
+    # -----------------------------------------------------------------------
+
+    def dossier_path(self, linked_relative_path: str) -> Path:
+        """Return the symlink-safe path inside `workspace/dossiers/` for a project file."""
+        fname = dossier_filename_for_path(linked_relative_path)
+        return self.resolve_workspace_path(
+            f"dossiers/{fname}", require_json=True, forbid_final_symlink=True
+        )
+
+    def read_dossier(self, linked_relative_path: str) -> DocumentationDossier | None:
+        """Read the sidecar DocumentationDossier for a project file, or None when absent."""
+        norm_expected = posixpath.normpath(linked_relative_path.strip().replace("\\", "/"))
+        target = self.dossier_path(linked_relative_path)
+        if not target.exists():
+            return None
+        try:
+            st = target.stat()
+            if st.st_size == 0:
+                return None
+            if st.st_size > MAX_DOSSIER_JSON_BYTES:
+                raise WorkspaceSecurityError("FILE_TOO_LARGE", "Plik dossier jest zbyt duży.")
+            dossier = DocumentationDossier.model_validate_json(target.read_bytes())
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise WorkspaceError("IO_ERROR", "Nie udało się odczytać pliku dossier.") from exc
+        except ValidationError as exc:
+            raise WorkspaceError(
+                "INVALID_DOSSIER_JSON", "Zapisany plik dossier jest uszkodzony lub niezgodny ze schematem."
+            ) from exc
+        norm_actual = posixpath.normpath(dossier.linked_relative_path.strip().replace("\\", "/"))
+        if norm_actual != norm_expected:
+            raise WorkspaceError(
+                "INVALID_DOSSIER_JSON",
+                "Zapisany plik dossier odwołuje się do innej ścieżki projektu.",
+            )
+        return dossier
+
+    def write_dossier(self, dossier: DocumentationDossier) -> Path:
+        """Atomically persist a DocumentationDossier inside `workspace/dossiers/`."""
+        target = self.dossier_path(dossier.linked_relative_path)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except FileExistsError as exc:
+            raise WorkspaceSecurityError(
+                "INVALID_FILE_TYPE", "Katalog docelowy 'dossiers' jest zwykłym plikiem."
+            ) from exc
+        except OSError as exc:
+            raise WorkspaceError("IO_ERROR", "Nie udało się utworzyć katalogu 'dossiers'.") from exc
+        _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+        payload = (dossier.model_dump_json(indent=2) + "\n").encode("utf-8")
+        _write_atomic(target, payload, "Nie udało się zapisać pliku dossier.")
+        return target
+
+    def _scan_dossiers_strict(self) -> tuple[list[DocumentationDossier], bool]:
+        """Return (valid_dossiers, saw_unreadable_or_unsafe_entry) for fail-safe photo deletion."""
+        ddir = self._root / "dossiers"
+        if not ddir.exists():
+            return [], False
+        if ddir.is_symlink() or not ddir.is_dir():
+            return [], True
+        try:
+            _check_no_symlink_escape(self._root, ddir)
+        except WorkspaceError:
+            return [], True
+        out: list[DocumentationDossier] = []
+        had_error = False
+        for fpath in sorted(ddir.iterdir()):
+            if fpath.name.startswith(".") or fpath.suffix.lower() != ".json":
+                continue
+            if fpath.is_symlink():
+                had_error = True
+                continue
+            try:
+                st = fpath.stat()
+                if not stat.S_ISREG(st.st_mode) or st.st_size == 0 or st.st_size > MAX_DOSSIER_JSON_BYTES:
+                    had_error = True
+                    continue
+                out.append(DocumentationDossier.model_validate_json(fpath.read_bytes()))
+            except (OSError, ValidationError):
+                had_error = True
+        return out, had_error
+
+    def list_dossiers(self) -> list[DocumentationDossier]:
+        """Return all valid dossiers inside `workspace/dossiers/` (skips symlinks/corrupt JSON)."""
+        dossiers, _ = self._scan_dossiers_strict()
+        return dossiers
+
+    def delete_photo_if_unreferenced(self, relative_path: str) -> bool:
+        """Remove a photo file only when every dossier is readable and none references it (fail-safe)."""
+        norm = posixpath.normpath(relative_path.strip().replace("\\", "/"))
+        if not norm.startswith("photos/") or ".." in norm.split("/"):
+            return False
+        dossiers, had_unreadable = self._scan_dossiers_strict()
+        if had_unreadable:
+            return False
+        for dossier in dossiers:
+            for p in dossier.photos:
+                ref_norm = posixpath.normpath(p.relative_path.strip().replace("\\", "/"))
+                if ref_norm == norm:
+                    return False
+        try:
+            target = self.resolve_workspace_path(
+                norm, require_json=False, must_exist=False, forbid_final_symlink=True
+            )
+            if target.exists() and target.is_file():
+                target.unlink(missing_ok=True)
+                return True
+        except (WorkspaceError, OSError):
+            return False
+        return False

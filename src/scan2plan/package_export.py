@@ -1,0 +1,546 @@
+"""Transactional ZIP documentation package builder and integrity verifier (v0.6 – TASK 006C).
+
+Safety guarantees:
+- Built from ONE immutable ``DocumentationContext`` snapshot (single ``Apartment`` + single revision).
+- Uses strictly fixed flat archive paths (zero user-supplied filenames, zero host paths in manifest).
+- Copies ONLY sanitized metadata-free JPEG photos (EXIF/GPS/XMP/IPTC/ICC/COM stripped) into ``03_zdjecia/``.
+- Writes to a temporary ZIP in ``target.parent``, runs ``verify_zip_package()`` (``testzip()``,
+  Zip Slip, POSIX symlink, zip-bomb size/count, SHA-256 manifest parity, EXIF absence, host path leak),
+  then atomically replaces ``target``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+import tempfile
+import zipfile
+import zlib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from scan2plan.documentation import (
+    DRAFT_DOCUMENT_NOTICE,
+    GEOMETRIC_AREA_NOTE,
+    MAX_DOSSIER_PHOTOS,
+    DocumentationContext,
+    DocumentationDossier,
+    build_documentation_context,
+    sanitize_xml_text,
+)
+from scan2plan.docx_export import export_docx
+from scan2plan.dxf_export import export_dxf
+from scan2plan.models import Apartment
+from scan2plan.pdf_export import export_pdf
+from scan2plan.photo_pdf_export import (
+    PhotoPdfError,
+    SanitizedPhoto,
+    _read_photo_bounded,
+    _resolve_photo_file,
+    export_photo_pdf,
+    sanitize_photo_bytes,
+)
+from scan2plan.svg_export import export_svg
+from scan2plan.xlsx_export import export_xlsx
+
+MAX_ZIP_ENTRIES: int = 200
+MAX_ZIP_UNCOMPRESSED_BYTES: int = 250 * 1024 * 1024  # 250 MB zip-bomb guard
+_SAFE_ARCHIVE_ID_RE = re.compile(r"[^A-Za-z0-9_-]+")
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+class ZipVerificationError(RuntimeError):
+    """Raised when a generated documentation ZIP fails post-export integrity checks."""
+
+    def __init__(self, result: ZipVerificationResult) -> None:
+        self.result = result
+        super().__init__(
+            "Wygenerowana paczka ZIP nie przeszła kontroli integralności: "
+            + "; ".join(result.failure_reasons)
+        )
+
+
+class ManifestEntry(BaseModel):
+    """One verified artifact inside a Scan2Plan AI documentation ZIP package."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    archive_path: str
+    size_bytes: int = Field(ge=0)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class PackageManifest(BaseModel):
+    """Self-describing SHA-256 manifest stored at ``manifest.json`` (zero host paths)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    manifest_version: Literal["1.0"] = "1.0"
+    draft_notice: str = DRAFT_DOCUMENT_NOTICE
+    project_id: str
+    project_name: str
+    schema_version: str
+    revision: int = Field(ge=0)
+    generated_at_utc: str
+    geometric_area_note: str = GEOMETRIC_AREA_NOTE
+    validation_status: str
+    error_count: int = Field(ge=0)
+    warning_count: int = Field(ge=0)
+    entries: tuple[ManifestEntry, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ZipVerificationResult:
+    """Result of verifying a documentation ZIP archive."""
+
+    path: Path
+    entry_count: int
+    total_uncompressed_bytes: int
+    crc_ok: bool
+    manifest_verified: bool
+    draft_notice_verified: bool
+    no_zip_slip_or_symlinks: bool
+    photos_stripped_of_exif: bool
+    leaked_host_path: bool
+    failure_reasons: tuple[str, ...]
+
+    @property
+    def is_valid(self) -> bool:
+        return len(self.failure_reasons) == 0
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _safe_photo_archive_path(index: int, photo_id: str) -> str:
+    slug = _SAFE_ARCHIVE_ID_RE.sub("_", photo_id).strip("_-")[:40] or "foto"
+    return f"03_zdjecia/{index:02d}_{slug}.jpg"
+
+
+def _is_unsafe_archive_name(name: str) -> bool:
+    if not name or "\x00" in name or "\\" in name:
+        return True
+    if name.startswith("/") or _WIN_DRIVE_RE.match(name):
+        return True
+    return ".." in name.split("/")
+
+
+def _build_readme_text(ctx: DocumentationContext, *, included_files: list[str]) -> str:
+    lines = [
+        ctx.draft_notice,
+        "=" * len(ctx.draft_notice),
+        "",
+        f"Projekt: {sanitize_xml_text(ctx.apartment.name)} ({sanitize_xml_text(ctx.apartment.project_id)})",
+        f"Schemat Apartment: {ctx.apartment.schema_version} | Rewizja: r{ctx.revision}",
+        f"Wygenerowano (UTC): {ctx.generated_at_utc}",
+        f"Status walidacji: {ctx.validation.status.polish_label} "
+        f"(błędy: {ctx.validation.error_count}, ostrzeżenia: {ctx.validation.warning_count})",
+        "",
+        ctx.geometric_area_note,
+        "",
+        "Ważne zastrzeżenia:",
+        "- Dokumentacja ma charakter wyłącznie roboczy i nie stanowi formalnego projektu budowlanego.",
+        "- Paczka nie zawiera podpisów, pieczątek ani wygenerowanych numerów uprawnień.",
+        "- Zdjęcia w katalogu 03_zdjecia/ i w dokumencie foto PDF zostały oczyszczone z metadanych EXIF/GPS/XMP/IPTC.",
+        "- Brakujące wymiary oznaczono jako 'brak danych' (nigdy nie zastępowane zerem).",
+        "",
+        "Zawartość paczki:",
+    ]
+    for apath in included_files:
+        lines.append(f"  - {apath}")
+    lines.append("  - manifest.json")
+    return "\n".join(lines) + "\n"
+
+
+def _read_zip_member_bounded(zf: zipfile.ZipFile, name: str, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    with zf.open(name, mode="r") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f"Element '{name}' przekracza bezpieczny limit rozmiaru po rozpakowaniu.")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+_FORBIDDEN_PHOTO_META_MARKERS = (
+    b"Exif\x00\x00",
+    b"http://ns.adobe.com/xap",
+    b"ICC_PROFILE",
+)
+
+
+def verify_zip_package(
+    zip_path: Path,
+    *,
+    expected_manifest: PackageManifest | None = None,
+    forbidden_host_path: Path | None = None,
+) -> ZipVerificationResult:
+    """Audit a documentation ZIP archive for CRC, Zip Slip, symlinks, zip bombs, SHA-256, and EXIF."""
+    reasons: list[str] = []
+    crc_ok = False
+    manifest_verified = False
+    draft_ok = False
+    no_slip = True
+    exif_clean = True
+    leaked_host = False
+    entry_count = 0
+    total_bytes = 0
+
+    host_str = str(forbidden_host_path.resolve()) if forbidden_host_path is not None else ""
+
+    with zipfile.ZipFile(zip_path, mode="r") as zf:
+        infos = zf.infolist()
+        entry_count = len(infos)
+        # 1. Pre-flight limits, Zip Slip, POSIX symlinks, and duplicate checks BEFORE decompressing anything!
+        if entry_count > MAX_ZIP_ENTRIES:
+            reasons.append(f"Paczka ZIP przekracza limit liczby plików ({entry_count} > {MAX_ZIP_ENTRIES}).")
+            return ZipVerificationResult(
+                path=zip_path,
+                entry_count=entry_count,
+                total_uncompressed_bytes=0,
+                crc_ok=False,
+                manifest_verified=False,
+                draft_notice_verified=False,
+                no_zip_slip_or_symlinks=False,
+                photos_stripped_of_exif=False,
+                leaked_host_path=False,
+                failure_reasons=tuple(reasons),
+            )
+
+        seen_names: set[str] = set()
+        for info in infos:
+            if _is_unsafe_archive_name(info.filename):
+                no_slip = False
+                reasons.append(f"Niedozwolona ścieżka w archiwum ZIP (Zip Slip): '{info.filename}'.")
+            mode = info.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                no_slip = False
+                reasons.append(f"Wykryto dowiązanie symboliczne POSIX w archiwum ZIP: '{info.filename}'.")
+            if info.filename in seen_names:
+                reasons.append(f"Duplikat wpisu w archiwum ZIP: '{info.filename}'.")
+            seen_names.add(info.filename)
+            total_bytes += max(0, info.file_size)
+
+        if total_bytes > MAX_ZIP_UNCOMPRESSED_BYTES:
+            reasons.append(
+                f"Rozmiar rozpakowanej paczki ZIP przekracza limit bezpieczeństwa "
+                f"({total_bytes} > {MAX_ZIP_UNCOMPRESSED_BYTES} B)."
+            )
+            return ZipVerificationResult(
+                path=zip_path,
+                entry_count=entry_count,
+                total_uncompressed_bytes=total_bytes,
+                crc_ok=False,
+                manifest_verified=False,
+                draft_notice_verified=False,
+                no_zip_slip_or_symlinks=no_slip,
+                photos_stripped_of_exif=False,
+                leaked_host_path=False,
+                failure_reasons=tuple(reasons),
+            )
+
+        # 2. Stream-bounded decompression + CRC check (never lets spoofed headers trigger OOM).
+        budget = MAX_ZIP_UNCOMPRESSED_BYTES
+        member_bytes: dict[str, bytes] = {}
+        try:
+            for info in infos:
+                data = _read_zip_member_bounded(zf, info.filename, budget)
+                budget -= len(data)
+                if info.filename not in member_bytes:
+                    member_bytes[info.filename] = data
+            crc_ok = True
+        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError) as exc:
+            crc_ok = False
+            reasons.append(f"Błąd integralności / CRC-32 w pliku ZIP: {exc}")
+
+        if "manifest.json" not in seen_names:
+            reasons.append("Brak pliku manifest.json w archiwum ZIP.")
+        elif "manifest.json" in member_bytes:
+            raw_manifest = member_bytes["manifest.json"]
+            manifest_text = raw_manifest.decode("utf-8", errors="replace")
+            if host_str and host_str in manifest_text:
+                leaked_host = True
+                reasons.append("Wykryto wyciek ścieżki hosta w manifest.json.")
+            try:
+                manifest = PackageManifest.model_validate_json(raw_manifest)
+            except Exception as exc:
+                reasons.append(f"Nieprawidłowy plik manifest.json: {exc}")
+                manifest = None
+
+            if manifest is not None:
+                if expected_manifest is not None and manifest != expected_manifest:
+                    reasons.append("Manifest w archiwum ZIP nie zgadza się z oczekiwanym manifestem.")
+
+                manifest_paths = {e.archive_path for e in manifest.entries}
+                actual_non_manifest = seen_names - {"manifest.json"}
+                if manifest_paths != actual_non_manifest:
+                    extras = sorted(actual_non_manifest - manifest_paths)
+                    missing = sorted(manifest_paths - actual_non_manifest)
+                    if extras:
+                        reasons.append(f"Nieujęte w manifeście pliki w ZIP: {', '.join(extras[:5])}.")
+                    if missing:
+                        reasons.append(f"Brakujące pliki z manifestu w ZIP: {', '.join(missing[:5])}.")
+                else:
+                    all_hashes_ok = True
+                    for entry in manifest.entries:
+                        data = member_bytes.get(entry.archive_path)
+                        if data is None:
+                            all_hashes_ok = False
+                            reasons.append(f"Nie udało się odczytać wpisu '{entry.archive_path}'.")
+                            continue
+                        if len(data) != entry.size_bytes:
+                            all_hashes_ok = False
+                            reasons.append(
+                                f"Niezgodny rozmiar '{entry.archive_path}' ({len(data)} != {entry.size_bytes})."
+                            )
+                        elif _sha256_bytes(data) != entry.sha256:
+                            all_hashes_ok = False
+                            reasons.append(f"Niezgodny skrót SHA-256 pliku '{entry.archive_path}'.")
+                        if entry.archive_path.startswith("03_zdjecia/") and any(
+                            marker in data for marker in _FORBIDDEN_PHOTO_META_MARKERS
+                        ):
+                            exif_clean = False
+                            reasons.append(f"Wykryto metadane obrazu w zdjęciu '{entry.archive_path}'.")
+                        if host_str and entry.archive_path in (
+                            "01_rzut/apartment.json",
+                            "04_raporty/validation.json",
+                            "README_PACZKI.txt",
+                        ):
+                            if host_str in data.decode("utf-8", errors="replace"):
+                                leaked_host = True
+                                reasons.append(f"Wykryto wyciek ścieżki hosta w '{entry.archive_path}'.")
+                    manifest_verified = all_hashes_ok
+
+                readme_ok = False
+                if "README_PACZKI.txt" in member_bytes:
+                    readme_text = member_bytes["README_PACZKI.txt"].decode("utf-8", errors="replace")
+                    readme_ok = DRAFT_DOCUMENT_NOTICE in readme_text
+                draft_ok = (DRAFT_DOCUMENT_NOTICE in manifest.draft_notice) and readme_ok
+                if not draft_ok:
+                    reasons.append("Brak klauzuli roboczej w manifest.json lub README_PACZKI.txt.")
+
+    return ZipVerificationResult(
+        path=zip_path,
+        entry_count=entry_count,
+        total_uncompressed_bytes=total_bytes,
+        crc_ok=crc_ok,
+        manifest_verified=manifest_verified,
+        draft_notice_verified=draft_ok,
+        no_zip_slip_or_symlinks=no_slip,
+        photos_stripped_of_exif=exif_clean,
+        leaked_host_path=leaked_host,
+        failure_reasons=tuple(reasons),
+    )
+
+
+def export_documentation_package(
+    apartment: Apartment,
+    output_path: Path,
+    dossier: DocumentationDossier | None = None,
+    photo_root: Path | None = None,
+    *,
+    linked_relative_path: str | None = None,
+    revision: int = 0,
+    generated_at_utc: str | None = None,
+    pdf_scale: int | None = None,
+    paper_size: Literal["A4", "A3"] = "A4",
+    include_underlay_in_svg: bool = False,
+    underlay_base_dir: Path | None = None,
+    allowed_root: Path | None = None,
+    resolved_underlay_path: Path | None = None,
+    include_docx: bool = True,
+    include_xlsx: bool = True,
+    include_photo_pdf: bool = True,
+    include_floor_plan_in_docx: bool = True,
+    preloaded_photo_bytes: Mapping[str, bytes] | None = None,
+) -> ZipVerificationResult:
+    """Build and verify a complete transactional documentation ZIP from ONE Apartment snapshot."""
+    ctx = build_documentation_context(
+        apartment,
+        dossier,
+        linked_relative_path=linked_relative_path,
+        revision=revision,
+        generated_at_utc=generated_at_utc,
+    )
+    if len(ctx.dossier.photos) > MAX_DOSSIER_PHOTOS:
+        raise PhotoPdfError(f"Liczba zdjęć przekracza limit ({MAX_DOSSIER_PHOTOS}).")
+
+    # Pre-validate and sanitize photos ONCE (reused identically in 03_zdjecia/ and dokumentacja_foto.pdf).
+    cleaned_photos: list[tuple[str, bytes]] = []
+    cleaned_by_id: dict[str, SanitizedPhoto] = {}
+    if ctx.dossier.photos:
+        for idx, photo in enumerate(ctx.dossier.photos, start=1):
+            if preloaded_photo_bytes is not None and photo.photo_id in preloaded_photo_bytes:
+                raw_bytes = preloaded_photo_bytes[photo.photo_id]
+            else:
+                if photo_root is None:
+                    raise PhotoPdfError("Wymagany jest katalog 'photo_root' do bezpiecznego spakowania zdjęć.")
+                resolved = _resolve_photo_file(photo_root, photo.relative_path)
+                raw_bytes = _read_photo_bounded(resolved)
+            cleaned = sanitize_photo_bytes(raw_bytes)
+            cleaned_by_id[photo.photo_id] = cleaned
+            cleaned_photos.append((_safe_photo_archive_path(idx, photo.photo_id), cleaned.data))
+
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.stem}.tmp.", suffix=".zip")
+    tmp_zip = Path(tmp_name)
+
+    try:
+        os.close(fd)
+        with tempfile.TemporaryDirectory(prefix="scan2plan_pkg_") as stage_dir_str:
+            stage = Path(stage_dir_str)
+            staged_files: list[tuple[str, bytes]] = []
+
+            def _add_file(archive_path: str, local_path: Path) -> None:
+                data = local_path.read_bytes()
+                staged_files.append((archive_path, data))
+
+            # 01_rzut: DXF, PDF, SVG, JSON (all from the SAME snapshot ctx.apartment)
+            dxf_p = stage / "inventory.dxf"
+            export_dxf(ctx.apartment, dxf_p)
+            _add_file("01_rzut/inventory.dxf", dxf_p)
+
+            pdf_p = stage / "inventory.pdf"
+            export_pdf(ctx.apartment, pdf_p, scale=pdf_scale, paper_size=paper_size)
+            _add_file("01_rzut/inventory.pdf", pdf_p)
+
+            svg_p = stage / "inventory.svg"
+            export_svg(
+                ctx.apartment,
+                svg_p,
+                include_underlay=include_underlay_in_svg,
+                underlay_base_dir=underlay_base_dir,
+                allowed_root=allowed_root,
+                resolved_underlay_path=resolved_underlay_path,
+            )
+            _add_file("01_rzut/inventory.svg", svg_p)
+
+            apt_bytes = (ctx.apartment.model_dump_json(indent=2) + "\n").encode("utf-8")
+            staged_files.append(("01_rzut/apartment.json", apt_bytes))
+
+            # 02_dokumentacja: DOCX, XLSX, photo PDF
+            if include_docx:
+                docx_p = stage / "karta_lokalu.docx"
+                export_docx(
+                    ctx.apartment,
+                    docx_p,
+                    ctx.dossier,
+                    linked_relative_path=ctx.dossier.linked_relative_path,
+                    revision=ctx.revision,
+                    generated_at_utc=ctx.generated_at_utc,
+                    include_floor_plan=include_floor_plan_in_docx,
+                )
+                _add_file("02_dokumentacja/karta_lokalu.docx", docx_p)
+
+            if include_xlsx:
+                xlsx_p = stage / "zestawienie.xlsx"
+                export_xlsx(
+                    ctx.apartment,
+                    xlsx_p,
+                    ctx.dossier,
+                    linked_relative_path=ctx.dossier.linked_relative_path,
+                    revision=ctx.revision,
+                    generated_at_utc=ctx.generated_at_utc,
+                )
+                _add_file("02_dokumentacja/zestawienie.xlsx", xlsx_p)
+
+            if include_photo_pdf:
+                photo_pdf_p = stage / "dokumentacja_foto.pdf"
+                export_photo_pdf(
+                    ctx.apartment,
+                    photo_pdf_p,
+                    ctx.dossier,
+                    photo_root=photo_root,
+                    linked_relative_path=ctx.dossier.linked_relative_path,
+                    revision=ctx.revision,
+                    generated_at_utc=ctx.generated_at_utc,
+                    preloaded_sanitized_photos=cleaned_by_id,
+                )
+                _add_file("02_dokumentacja/dokumentacja_foto.pdf", photo_pdf_p)
+
+            # 03_zdjecia: sanitized metadata-free JPEGs ONLY
+            staged_files.extend(cleaned_photos)
+
+            # 04_raporty: validation.json
+            val_bytes = (ctx.validation.model_dump_json(indent=2) + "\n").encode("utf-8")
+            staged_files.append(("04_raporty/validation.json", val_bytes))
+
+            # README_PACZKI.txt
+            readme_bytes = _build_readme_text(
+                ctx, included_files=[ap for ap, _ in staged_files]
+            ).encode("utf-8")
+            staged_files.append(("README_PACZKI.txt", readme_bytes))
+
+            entries = tuple(
+                ManifestEntry(
+                    archive_path=ap,
+                    size_bytes=len(data),
+                    sha256=_sha256_bytes(data),
+                )
+                for ap, data in staged_files
+            )
+            manifest = PackageManifest(
+                project_id=ctx.apartment.project_id,
+                project_name=ctx.apartment.name,
+                schema_version=ctx.apartment.schema_version,
+                revision=ctx.revision,
+                generated_at_utc=ctx.generated_at_utc,
+                validation_status=ctx.validation.status.value,
+                error_count=ctx.validation.error_count,
+                warning_count=ctx.validation.warning_count,
+                entries=entries,
+            )
+            manifest_bytes = (manifest.model_dump_json(indent=2) + "\n").encode("utf-8")
+
+            with zipfile.ZipFile(tmp_zip, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for ap, data in staged_files:
+                    zi = zipfile.ZipInfo(filename=ap, date_time=(2026, 1, 1, 0, 0, 0))
+                    zi.compress_type = zipfile.ZIP_DEFLATED
+                    zi.external_attr = 0o644 << 16  # explicit regular file mode (never symlink)
+                    zf.writestr(zi, data)
+                mzi = zipfile.ZipInfo(filename="manifest.json", date_time=(2026, 1, 1, 0, 0, 0))
+                mzi.compress_type = zipfile.ZIP_DEFLATED
+                mzi.external_attr = 0o644 << 16
+                zf.writestr(mzi, manifest_bytes)
+
+        result = verify_zip_package(
+            tmp_zip,
+            expected_manifest=manifest,
+            forbidden_host_path=photo_root,
+        )
+        if not result.is_valid:
+            raise ZipVerificationError(result)
+        os.replace(tmp_zip, target)
+    except BaseException:
+        try:
+            tmp_zip.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    return ZipVerificationResult(
+        path=target,
+        entry_count=result.entry_count,
+        total_uncompressed_bytes=result.total_uncompressed_bytes,
+        crc_ok=result.crc_ok,
+        manifest_verified=result.manifest_verified,
+        draft_notice_verified=result.draft_notice_verified,
+        no_zip_slip_or_symlinks=result.no_zip_slip_or_symlinks,
+        photos_stripped_of_exif=result.photos_stripped_of_exif,
+        leaked_host_path=result.leaked_host_path,
+        failure_reasons=result.failure_reasons,
+    )

@@ -1,6 +1,6 @@
 # ROADMAP.md – Scan2Plan AI
 
-Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — ukończono **TASK 004A–004D**; w toku: **v0.5 – Audio and AI**, podetapy **005A** i **005B** w `REVIEW`).
+Aktualny etap: **v0.6 – Automatic Documentation** (`W TOKU` — **006A–006C `ZATWIERDZONY`**, **006D `W TOKU`**; v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
 
 ## v0.1 – Geometry Core `[UKOŃCZONY – REVIEW]`
 - Python 3.12, Pydantic v2, JSON, Shapely.
@@ -42,8 +42,8 @@ Aktualny etap: **v0.4 – Interactive Editor** (`ZATWIERDZONY`, `0.4.0` — uko�
 ## v0.6 – Automatic Documentation `[W TOKU]`
 - **006A `[ZATWIERDZONY]`**: kontrakty `DocumentationDossier` (osobny plik poza `Apartment` `1.0–1.2`, kluczowany po ścieżce/hashu pliku), sanitizator XML/Excel, eksport i weryfikacja `XLSX` (6 arkuszy, re-audyt `ZATWIERDZALNE`, `14 passed` / `782` regresja; `tasks/006-automatic-documentation.md`).
 - **006B `[ZATWIERDZONY]`**: eksport `DOCX` (karta lokalu, opis techniczny, protokół, rzut 2D Pillow) i foto `PDF` (EXIF transpose + pełny strip EXIF/GPS/XMP/IPTC/ICC/COM; re-audyt `ZATWIERDZALNE`, `7 passed`).
-- **006C `[W TOKU]`**: transakcyjny `ZIP` (`manifest.json` SHA-256, `testzip()`), wydzielony `docs_api.py` (`APIRouter`), wspólny helper w `workspace.py` (`dossiers/`, `photos/`), CLI.
-- **006D `[NIEROZPOCZĘTE]`**: UI w `frontend/` (`ExportDialog` + dialog „Dokumentacja i zdjęcia”).
+- **006C `[ZATWIERDZONY]`**: transakcyjny `ZIP` (`manifest.json` SHA-256, `testzip()`), wydzielony `docs_api.py` (`APIRouter`), wspólny helper w `workspace.py` (`dossiers/`, `photos/`), CLI `export-docs` / `export-package`; re-audyt `ZATWIERDZALNE`, `803 passed`.
+- **006D `[W TOKU]`**: UI w `frontend/` (`ExportDialog` + dialog „Dokumentacja i zdjęcia”).
 
 ## v0.7 – Differential Inventory
 - Porównanie stanów (`archival`, `observed`, `proposed`, `as_built`).
