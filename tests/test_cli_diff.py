@@ -210,3 +210,66 @@ def test_cli_audit_regressions_missing_corrupt_json_and_workspace_traversal(
     captured = capsys.readouterr()
     assert "AttributeError" not in captured.err
     assert captured.err.strip() != ""
+
+
+def test_rollback_double_fault_preserves_primary_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import scan2plan.cli as cli_mod
+    import scan2plan.workspace as ws_mod
+    from scan2plan.models import ApartmentState
+    from scan2plan.workspace import WorkspaceError
+
+    # 1. workspace.clone_project_state rollback catches WorkspaceError from _write_atomic.
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    shutil.copy(FIXTURES_DIFF / "renovation_baseline.json", ws / "src.json")
+    shutil.copy(FIXTURES_DIFF / "renovation_baseline.json", ws / "dst.json")
+    store = WorkspaceStore(ws)
+
+    def _fail_log(_self: WorkspaceStore, _log: Any) -> Path:
+        raise RuntimeError("PRIMARY_LOG_ERROR")
+
+    real_write_atomic = ws_mod._write_atomic
+
+    def _fail_atomic_on_rollback(target: Path, data: bytes, msg: str) -> None:
+        if "Przywracanie" in msg:
+            raise WorkspaceError("IO_ERROR", "ROLLBACK_DISK_FULL")
+        real_write_atomic(target, data, msg)
+
+    monkeypatch.setattr(WorkspaceStore, "write_change_log", _fail_log)
+    monkeypatch.setattr(ws_mod, "_write_atomic", _fail_atomic_on_rollback)
+    with pytest.raises(RuntimeError, match="PRIMARY_LOG_ERROR"):
+        store.clone_project_state("src.json", "dst.json", ApartmentState.PROPOSED, overwrite=True)
+
+    # 2. cli.py diff --format all rollback cleans temp files and keeps primary error message.
+    out_dir = tmp_path / "batch"
+    out_dir.mkdir()
+    (out_dir / "diff.json").write_text("OLD", encoding="utf-8")
+    replace_calls = 0
+    real_replace = cli_mod.os.replace
+
+    def _fail_replace_on_second(src: Any, dst: Any) -> None:
+        nonlocal replace_calls
+        replace_calls += 1
+        if replace_calls >= 2:
+            raise OSError("PRIMARY_RENAME_ERROR")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(cli_mod.os, "replace", _fail_replace_on_second)
+    rc = main(
+        [
+            "diff",
+            str(FIXTURES_DIFF / "renovation_baseline.json"),
+            str(FIXTURES_DIFF / "renovation_target.json"),
+            "--output",
+            str(out_dir),
+            "--format",
+            "all",
+            "--no-docs",
+        ]
+    )
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "PRIMARY_RENAME_ERROR" in err
+    assert not list(out_dir.glob("tmp*"))

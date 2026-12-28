@@ -176,3 +176,23 @@ def test_xlsx_print_titles_and_volume_formula_matches_summary(tmp_path: Path) ->
         assert ws_sum.cell(18, 2).number_format == "0"
     finally:
         wb.close()
+
+
+def test_docx_preview_banner_uses_unicode_ttf_for_polish_diacritics() -> None:
+    from PIL import ImageFont
+
+    from scan2plan.diff_docs_export import _load_preview_font, _render_diff_preview_png
+    from scan2plan.diff_engine import DiffViewMode
+
+    font = _load_preview_font(size=12)
+    assert isinstance(font, ImageFont.FreeTypeFont)
+    # Polish diacritics must produce distinct glyph bitmaps rather than identical .notdef boxes.
+    masks = [bytes(font.getmask(ch)) for ch in ("ą", "ę", "ł", "ó", "ż")]
+    assert all(len(m) > 0 for m in masks)
+    assert len(set(masks)) == 5
+
+    base = _load("renovation_baseline.json")
+    tgt = _load("renovation_target.json")
+    diff = compare_apartments(base, tgt)
+    png_bytes = _render_diff_preview_png(diff, base, tgt, DiffViewMode.DEMOLITION)
+    assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")

@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from scan2plan.diff_engine import (
     ApartmentDiff,
@@ -54,6 +54,7 @@ from scan2plan.documentation import (
 from scan2plan.docx_export import FLOOR_PLAN_PREVIEW_NOTICE, SIGNATURE_LINE, _require_python_docx
 from scan2plan.geometry import format_pl_number
 from scan2plan.models import Apartment
+from scan2plan.pdf_export import _candidate_font_pairs
 from scan2plan.xlsx_export import (
     _NUM_FMT_INT,
     _NUM_FMT_M,
@@ -584,6 +585,18 @@ def _draw_hatched_polygon(
             draw.line([*hpts, hpts[0]], fill=outline, width=max(1, width - 1))
 
 
+def _load_preview_font(size: int = 12) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load a Unicode TTF font supporting Polish diacritics for Pillow preview banners."""
+    for regular, bold in _candidate_font_pairs():
+        for candidate in (bold, regular):
+            if candidate is not None and candidate.is_file():
+                try:
+                    return ImageFont.truetype(str(candidate), size=size)
+                except OSError:
+                    continue
+    return ImageFont.load_default()
+
+
 def _render_diff_preview_png(
     diff: ApartmentDiff,
     baseline: Apartment,
@@ -610,11 +623,13 @@ def _render_diff_preview_png(
     img = Image.new("RGB", (width_px, height_px + banner_h), (255, 255, 255))
     draw = ImageDraw.Draw(img)
     mode_label = "WYBURZENIA" if view_mode == DiffViewMode.DEMOLITION else "NOWE ELEMENTY"
+    banner_font = _load_preview_font(size=12)
     draw.rectangle([0, 0, width_px, banner_h], fill=(241, 245, 249), outline=(203, 213, 225))
     draw.text(
-        (10, 10),
+        (10, 9),
         f"{mode_label} | {DRAFT_DOCUMENT_NOTICE} | {FLOOR_PLAN_PREVIEW_NOTICE}",
         fill=(15, 23, 42),
+        font=banner_font,
     )
 
     for room in scene.rooms:

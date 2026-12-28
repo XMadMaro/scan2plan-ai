@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BottomDock } from "@/components/BottomDock";
 import { CloneStateDialog } from "@/components/CloneStateDialog";
 import { DiffPanel } from "@/components/DiffPanel";
 import { DiffViewportSvg } from "@/components/DiffViewportSvg";
+import { Dialog } from "@/components/ui/dialog";
 import { makeSampleSession } from "@/test/fixtures";
 import type {
   ApartmentDiff,
@@ -727,7 +728,10 @@ describe("v0.7 Differential Inventory UI (007D)", () => {
         />,
       );
       expect(resolveLate).not.toBeNull();
-      resolveLate!(new Response(JSON.stringify(makeSampleDiffResponse("combined")), { status: 200 }));
+      await act(async () => {
+        resolveLate!(new Response(JSON.stringify(makeSampleDiffResponse("combined")), { status: 200 }));
+        await Promise.resolve();
+      });
       rerender(
         <DiffPanel
           open={true}
@@ -750,5 +754,71 @@ describe("v0.7 Differential Inventory UI (007D)", () => {
         writable: true,
       });
     }
+  });
+
+  it("Dialog traps Tab/Shift+Tab focus and restores focus to trigger on close", () => {
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <div>
+        <button type="button" data-testid="trigger-btn">
+          Otwórz
+        </button>
+        <Dialog open={false} onOpenChange={onOpenChange} title="Test Focus Trap">
+          <button type="button" data-testid="first-action">
+            Pierwszy
+          </button>
+          <button type="button" data-testid="last-action">
+            Ostatni
+          </button>
+        </Dialog>
+      </div>,
+    );
+
+    const trigger = screen.getByTestId("trigger-btn");
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    rerender(
+      <div>
+        <button type="button" data-testid="trigger-btn">
+          Otwórz
+        </button>
+        <Dialog open={true} onOpenChange={onOpenChange} title="Test Focus Trap">
+          <button type="button" data-testid="first-action">
+            Pierwszy
+          </button>
+          <button type="button" data-testid="last-action">
+            Ostatni
+          </button>
+        </Dialog>
+      </div>,
+    );
+
+    const closeBtn = screen.getByRole("button", { name: "Zamknij okno" });
+    const lastBtn = screen.getByTestId("last-action");
+    expect(document.activeElement).toBe(closeBtn);
+
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(lastBtn);
+
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(document.activeElement).toBe(closeBtn);
+
+    rerender(
+      <div>
+        <button type="button" data-testid="trigger-btn">
+          Otwórz
+        </button>
+        <Dialog open={false} onOpenChange={onOpenChange} title="Test Focus Trap">
+          <button type="button" data-testid="first-action">
+            Pierwszy
+          </button>
+          <button type="button" data-testid="last-action">
+            Ostatni
+          </button>
+        </Dialog>
+      </div>,
+    );
+    expect(document.activeElement).toBe(trigger);
   });
 });

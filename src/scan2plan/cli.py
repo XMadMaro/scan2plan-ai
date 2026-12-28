@@ -1122,14 +1122,28 @@ def _cmd_diff(args: argparse.Namespace) -> int:
                 except BaseException:
                     for dst, prev_bytes in backups:
                         if prev_bytes is None:
-                            dst.unlink(missing_ok=True)
+                            try:
+                                dst.unlink(missing_ok=True)
+                            except OSError:
+                                pass
                         else:
-                            with tempfile.NamedTemporaryFile(dir=out, delete=False) as bf:
-                                bf.write(prev_bytes)
-                                bf.flush()
-                                os.fsync(bf.fileno())
-                                bp = Path(bf.name)
-                            os.replace(bp, dst)
+                            bp: Path | None = None
+                            try:
+                                with tempfile.NamedTemporaryFile(dir=out, delete=False) as bf:
+                                    bp = Path(bf.name)
+                                    bf.write(prev_bytes)
+                                    bf.flush()
+                                    os.fsync(bf.fileno())
+                                os.replace(bp, dst)
+                                bp = None
+                            except OSError:
+                                pass
+                            finally:
+                                if bp is not None:
+                                    try:
+                                        bp.unlink(missing_ok=True)
+                                    except OSError:
+                                        pass
                     raise
                 for _, fname in staged:
                     print(f"OK: {out / fname}")

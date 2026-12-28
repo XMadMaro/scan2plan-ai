@@ -1754,7 +1754,7 @@ class WorkspaceStore:
             elif backup_bytes is not None:
                 try:
                     _write_atomic(saved_path, backup_bytes, "Przywracanie poprzedniego pliku po błędzie.")
-                except OSError:
+                except WorkspaceError:
                     pass
             raise
         return saved_path, cloned, disk_sha, log

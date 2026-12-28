@@ -1602,7 +1602,7 @@ def create_app(
                 if backup_bytes is not None:
                     try:
                         _write_atomic(saved_path, backup_bytes, "Przywracanie pliku po błędzie zapisu historii.")
-                    except OSError:
+                    except WorkspaceError:
                         pass
                 raise
             rec.resolved_path = saved_path
@@ -1677,7 +1677,7 @@ def create_app(
                 elif backup_bytes is not None:
                     try:
                         _write_atomic(saved_path, backup_bytes, "Przywracanie pliku po błędzie zapisu historii.")
-                    except OSError:
+                    except WorkspaceError:
                         pass
                 raise
             rec.relative_path = store.to_relative_posix(saved_path)
