@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Building2,
   Calculator,
+  ClipboardCheck,
   Compass,
   Download,
   FilePlus2,
@@ -38,6 +39,7 @@ interface TopBarProps {
   onOpenDiff: () => void;
   onOpenCatalog: () => void;
   onOpenTakeoff: () => void;
+  onOpenPilot: () => void;
   onOpenDossier: () => void;
   onOpenExport: () => void;
   onOpenNewProject: () => void;
@@ -60,6 +62,7 @@ export function TopBar({
   onOpenDiff,
   onOpenCatalog,
   onOpenTakeoff,
+  onOpenPilot,
   onOpenDossier,
   onOpenExport,
   onOpenNewProject,
@@ -231,7 +234,7 @@ export function TopBar({
           aria-label="Porównaj"
         >
           <GitCompare className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">Porównaj</span>
+          <span className="hidden 2xl:inline">Porównaj</span>
         </Button>
         <Button
           variant="graphite"
@@ -244,6 +247,18 @@ export function TopBar({
         >
           <Calculator className="h-3.5 w-3.5" />
           <span className="hidden 2xl:inline">Przedmiar</span>
+        </Button>
+        <Button
+          variant="graphite"
+          size="sm"
+          data-testid="topbar-pilot-btn"
+          disabled={busy}
+          onClick={onOpenPilot}
+          title="Pilotaż mieszkań (dokładność, czas, uwagi architekta/inspektora, raport PDF/CSV/JSON/XLSX)"
+          aria-label="Pilot"
+        >
+          <ClipboardCheck className="h-3.5 w-3.5" />
+          <span className="hidden 2xl:inline">Pilot</span>
         </Button>
         <Button
           variant="graphite"

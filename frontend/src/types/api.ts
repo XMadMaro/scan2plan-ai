@@ -2089,3 +2089,269 @@ export interface TakeoffExportRequest {
   baseline?: DiffSourceRef | null;
   diff_options?: DiffOptions | null;
 }
+
+// ---------------------------------------------------------------------------
+// Business Pilot (v1.0 – TASK 010D)
+// ---------------------------------------------------------------------------
+
+export type PilotStatus = "draft" | "in_progress" | "completed" | "archived";
+export type ParticipantRole = "operator" | "architect" | "inspector" | "owner" | "other";
+export type EquipmentKind =
+  | "laser_rangefinder"
+  | "tape_measure"
+  | "android_camera"
+  | "ios_lidar"
+  | "archival_underlay"
+  | "voice_recorder"
+  | "other";
+export type CaptureMethod =
+  | "triangulation"
+  | "underlay_vectorization"
+  | "editor_manual"
+  | "imported_scan"
+  | "mixed";
+export type TimePhase =
+  | "field_measurement"
+  | "underlay_calibration"
+  | "vectorization_editing"
+  | "documentation_photos"
+  | "takeoff_export"
+  | "review_qa"
+  | "other";
+export type ChecklistStatus = "pending" | "passed" | "failed" | "not_applicable";
+export type FeedbackSeverity = "BLOCKER" | "HIGH" | "MEDIUM" | "LOW" | "PRAISE";
+export type PilotExportFormat = "json" | "csv" | "pdf" | "xlsx";
+
+export interface PilotToleranceConfig {
+  length_tolerance_mm: number;
+  area_tolerance_pct: number;
+  informational_only: true;
+}
+
+export interface PilotChecklistItem {
+  item_id: string;
+  category: string;
+  label_pl: string;
+  status: ChecklistStatus;
+  note: string | null;
+  updated_at_utc: string | null;
+}
+
+export interface ControlCheckSample {
+  sample_id: string;
+  label: string;
+  element_id: string | null;
+  reference_m: number;
+  measured_m: number;
+  source: MeasurementSource;
+  note: string | null;
+}
+
+export interface TimeEntry {
+  entry_id: string;
+  phase: TimePhase;
+  actor_role: ParticipantRole;
+  actual_minutes: number;
+  baseline_minutes: number | null;
+  baseline_source: string | null;
+  note: string | null;
+  recorded_at_utc: string;
+}
+
+export interface PilotFeedbackItem {
+  feedback_id: string;
+  actor_role: ParticipantRole;
+  severity: FeedbackSeverity;
+  area: string;
+  message_pl: string;
+  element_id: string | null;
+  created_at_utc: string;
+}
+
+export interface PilotCase {
+  schema_version: "1.0";
+  case_id: string;
+  title: string;
+  project_relative_path: string | null;
+  reference_relative_path: string | null;
+  object_profile: string | null;
+  status: PilotStatus;
+  equipment: EquipmentKind[];
+  capture_method: CaptureMethod;
+  participants: ParticipantRole[];
+  tolerances: PilotToleranceConfig;
+  checklist: PilotChecklistItem[];
+  control_samples: ControlCheckSample[];
+  time_entries: TimeEntry[];
+  feedback: PilotFeedbackItem[];
+  notes: string | null;
+  created_at_utc: string;
+  updated_at_utc: string;
+}
+
+export interface ControlSampleError {
+  sample_id: string;
+  label: string;
+  element_id: string | null;
+  reference_m: number;
+  measured_m: number;
+  error_mm: number;
+  abs_error_mm: number;
+  within_tolerance: boolean;
+  source: MeasurementSource;
+}
+
+export interface ControlAccuracySummary {
+  tolerance_mm: number;
+  sample_count: number;
+  passed_count: number;
+  failed_count: number;
+  mae_mm: number | null;
+  rmse_mm: number | null;
+  max_abs_error_mm: number | null;
+  within_tolerance: boolean | null;
+  samples: ControlSampleError[];
+}
+
+export interface RoomAccuracyDelta {
+  diff_id: string;
+  matched_by: MatchMethod;
+  reference_room_id: string | null;
+  pilot_room_id: string | null;
+  room_name: string;
+  ref_area_m2: number | null;
+  pilot_area_m2: number | null;
+  delta_area_m2: number | null;
+  delta_area_pct: number | null;
+  within_area_tolerance: boolean | null;
+  ref_perimeter_m: number | null;
+  pilot_perimeter_m: number | null;
+  delta_perimeter_m: number | null;
+  ref_height_m: number | null;
+  pilot_height_m: number | null;
+  delta_height_mm: number | null;
+}
+
+export interface ModelAccuracySummary {
+  area_tolerance_pct: number;
+  reference_project_id: string;
+  pilot_project_id: string;
+  matched_room_count: number;
+  unmatched_reference_rooms: number;
+  unmatched_pilot_rooms: number;
+  wall_count_reference: number;
+  wall_count_pilot: number;
+  opening_count_reference: number;
+  opening_count_pilot: number;
+  total_floor_area_ref_m2: number | null;
+  total_floor_area_pilot_m2: number | null;
+  total_floor_area_delta_m2: number | null;
+  total_floor_area_delta_pct: number | null;
+  area_mae_m2: number | null;
+  area_rmse_m2: number | null;
+  area_max_abs_m2: number | null;
+  area_max_abs_pct: number | null;
+  height_sample_count: number;
+  height_mae_mm: number | null;
+  height_max_abs_mm: number | null;
+  all_rooms_within_tolerance: boolean | null;
+  coordinate_frame_warning: string | null;
+  rooms: RoomAccuracyDelta[];
+}
+
+export interface PhaseTimeSummary {
+  phase: TimePhase;
+  entry_count: number;
+  actual_minutes: number;
+  baseline_coverage_count: number;
+  actual_minutes_with_baseline: number | null;
+  baseline_minutes: number | null;
+  saved_minutes: number | null;
+  saved_pct: number | null;
+}
+
+export interface TimeMetricsSummary {
+  total_entry_count: number;
+  baseline_coverage_count: number;
+  total_actual_minutes: number;
+  actual_minutes_with_baseline: number | null;
+  total_baseline_minutes: number | null;
+  total_saved_minutes: number | null;
+  total_saved_pct: number | null;
+  phases: PhaseTimeSummary[];
+  note_pl: string;
+}
+
+export interface ChecklistSummary {
+  total_count: number;
+  passed_count: number;
+  failed_count: number;
+  pending_count: number;
+  not_applicable_count: number;
+  completion_pct: number | null;
+  pass_rate_pct: number | null;
+}
+
+export interface FeedbackSummary {
+  total_count: number;
+  blocker_count: number;
+  high_count: number;
+  medium_count: number;
+  low_count: number;
+  praise_count: number;
+}
+
+export interface PilotCaseEvaluation {
+  schema_version: "1.0";
+  case: PilotCase;
+  draft_notice: string;
+  disclaimer_pl: string;
+  checklist_summary: ChecklistSummary;
+  control_accuracy: ControlAccuracySummary;
+  model_accuracy: ModelAccuracySummary | null;
+  time_summary: TimeMetricsSummary;
+  feedback_summary: FeedbackSummary;
+  ready_for_rollout_review: boolean;
+  readiness_blockers_pl: string[];
+  warnings_pl: string[];
+}
+
+export interface PilotCohortSummary {
+  schema_version: "1.0";
+  draft_notice: string;
+  disclaimer_pl: string;
+  case_count: number;
+  completed_case_count: number;
+  ready_for_rollout_review_count: number;
+  total_control_samples: number;
+  control_mae_mm: number | null;
+  control_max_abs_mm: number | null;
+  model_compared_case_count: number;
+  mean_area_mae_m2: number | null;
+  max_area_abs_m2: number | null;
+  max_area_abs_pct: number | null;
+  total_actual_minutes: number;
+  total_baseline_coverage_count: number;
+  total_time_entries: number;
+  paired_actual_minutes: number | null;
+  paired_baseline_minutes: number | null;
+  paired_saved_minutes: number | null;
+  paired_saved_pct: number | null;
+  total_blocker_count: number;
+  total_high_count: number;
+}
+
+export interface PilotListResponse {
+  cases: PilotCaseEvaluation[];
+  cohort: PilotCohortSummary;
+}
+
+export interface PilotEvaluateRequest {
+  project_relative_path?: string | null;
+  reference_relative_path?: string | null;
+}
+
+export interface PilotExportRequest {
+  format: PilotExportFormat;
+  case_ids?: string[] | null;
+}

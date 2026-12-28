@@ -22,6 +22,9 @@ const LazyCatalogDialog = React.lazy(() =>
 const LazyTakeoffDialog = React.lazy(() =>
   import("@/components/TakeoffDialog").then((m) => ({ default: m.TakeoffDialog })),
 );
+const LazyPilotDialog = React.lazy(() =>
+  import("@/components/PilotDialog").then((m) => ({ default: m.PilotDialog })),
+);
 const LazyDiffPanel = React.lazy(() =>
   import("@/components/DiffPanel").then((m) => ({ default: m.DiffPanel })),
 );
@@ -107,6 +110,7 @@ export function App() {
   const [diffOpen, setDiffOpen] = React.useState(false);
   const [catalogOpen, setCatalogOpen] = React.useState(false);
   const [takeoffOpen, setTakeoffOpen] = React.useState(false);
+  const [pilotOpen, setPilotOpen] = React.useState(false);
   const [diffInitialBaseline, setDiffInitialBaseline] = React.useState<DiffSourceRef | null>(null);
   const [diffInitialTarget, setDiffInitialTarget] = React.useState<DiffSourceRef | null>(null);
   const [changeLog, setChangeLog] = React.useState<ProjectChangeLog | null>(null);
@@ -161,6 +165,7 @@ export function App() {
     diffOpen ||
     catalogOpen ||
     takeoffOpen ||
+    pilotOpen ||
     saveAsOpen ||
     conflictOpen ||
     wizardOpen ||
@@ -860,6 +865,7 @@ export function App() {
         }}
         onOpenCatalog={() => setCatalogOpen(true)}
         onOpenTakeoff={() => setTakeoffOpen(true)}
+        onOpenPilot={() => setPilotOpen(true)}
         onOpenDiff={() => {
           setDiffInitialBaseline(null);
           setDiffInitialTarget(null);
@@ -1159,6 +1165,20 @@ export function App() {
               scene={session.scene}
               projects={projects}
               snapshots={changeLog?.snapshots ?? []}
+              onNotice={(kind, message) => setNotice({ kind, message })}
+            />
+          </React.Suspense>
+        </LazyErrorBoundary>
+      )}
+
+      {pilotOpen && (
+        <LazyErrorBoundary title="Pilotaż mieszkań" onClose={() => setPilotOpen(false)}>
+          <React.Suspense fallback={null}>
+            <LazyPilotDialog
+              open={pilotOpen}
+              onOpenChange={setPilotOpen}
+              activeProjectPath={session?.relative_path ?? null}
+              projects={projects}
               onNotice={(kind, message) => setNotice({ kind, message })}
             />
           </React.Suspense>

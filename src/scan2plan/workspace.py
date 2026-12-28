@@ -61,6 +61,7 @@ from scan2plan.documentation import (
     dossier_filename_for_path,
 )
 from scan2plan.models import Apartment, ApartmentState, NonBlankStr
+from scan2plan.pilot_models import SAFE_PILOT_ID_RE, PilotCase, utc_now_iso
 from scan2plan.takeoff_models import TakeoffProfile
 from scan2plan.underlay_import import compute_file_sha256
 from scan2plan.validation import validate_apartment
@@ -72,6 +73,7 @@ MAX_TRANSCRIPT_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
 MAX_DOSSIER_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
 MAX_CHANGE_LOG_JSON_BYTES: int = 10 * 1024 * 1024  # 10 MB safety guard
 MAX_TAKEOFF_PROFILE_JSON_BYTES: int = 2 * 1024 * 1024  # 2 MB safety guard
+MAX_PILOT_JSON_BYTES: int = 2 * 1024 * 1024  # 2 MB safety guard
 MAX_DOCUMENT_FILE_BYTES: int = 25 * 1024 * 1024  # 25 MB safety guard
 MAX_CONTEXT_ASSET_BYTES: int = 10 * 1024 * 1024  # 10 MB safety guard
 _WINDOWS_RESERVED_STEMS = frozenset(
@@ -87,7 +89,18 @@ _SAFE_TRANSCRIPT_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SAFE_SNAPSHOT_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z")
 _IGNORED_DIR_NAMES = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"})
 _PROJECT_LIST_EXCLUDED_DIRS = frozenset(
-    {"history", "snapshots", "dossiers", "transcripts", "takeoffs", "catalog", "documents", "context", ".locks"}
+    {
+        "history",
+        "snapshots",
+        "dossiers",
+        "transcripts",
+        "takeoffs",
+        "pilots",
+        "catalog",
+        "documents",
+        "context",
+        ".locks",
+    }
 )
 _EXTERNAL_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://|^(?:data|javascript|file):", re.IGNORECASE)
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -2154,3 +2167,115 @@ class WorkspaceStore:
         _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
         _write_atomic(target, payload, "Nie udało się zapisać pliku profilu przedmiaru.")
         return target, sidecar
+
+    # -----------------------------------------------------------------------
+    # Business Pilot sidecars (v1.0 – TASK 010C)
+    # -----------------------------------------------------------------------
+
+    def pilot_case_path(self, case_id: str) -> Path:
+        """Return symlink-safe sidecar path inside ``workspace/pilots/`` for one ``PilotCase``."""
+        if (
+            not isinstance(case_id, str)
+            or not SAFE_PILOT_ID_RE.match(case_id)
+            or case_id.upper() in _WINDOWS_RESERVED_STEMS
+        ):
+            raise WorkspaceSecurityError(
+                "INVALID_PATH",
+                "Identyfikator przypadku pilotażowego zawiera niedozwolone znaki lub nazwę zastrzeżoną.",
+            )
+        self._check_unresolved_sidecar_chain("pilots")
+        return self.resolve_workspace_path(
+            f"pilots/{case_id}.json", require_json=True, forbid_final_symlink=True
+        )
+
+    def read_pilot_case(self, case_id: str) -> PilotCase:
+        """Read and validate one ``PilotCase`` sidecar from ``workspace/pilots/``."""
+        target = self.pilot_case_path(case_id)
+        if not target.exists():
+            raise WorkspaceNotFoundError(f"Nie znaleziono przypadku pilotażowego '{case_id}'.")
+        try:
+            raw = self._read_regular_file_bounded(
+                target, MAX_PILOT_JSON_BYTES, "przypadku pilotażowego"
+            )
+            case = PilotCase.model_validate_json(raw)
+        except FileNotFoundError as exc:
+            raise WorkspaceNotFoundError(f"Nie znaleziono przypadku pilotażowego '{case_id}'.") from exc
+        except OSError as exc:
+            raise WorkspaceError("IO_ERROR", "Nie udało się odczytać pliku przypadku pilotażowego.") from exc
+        except ValidationError as exc:
+            raise WorkspaceError(
+                "INVALID_PILOT_CASE_JSON",
+                "Zapisany plik przypadku pilotażowego jest uszkodzony lub niezgodny ze schematem.",
+            ) from exc
+        if case.case_id != case_id:
+            raise WorkspaceError(
+                "INVALID_PILOT_CASE_JSON",
+                "Identyfikator w pliku przypadku pilotażowego nie odpowiada nazwie pliku.",
+            )
+        return case
+
+    def list_pilot_cases(self) -> list[PilotCase]:
+        """List all valid ``PilotCase`` sidecars sorted by ``case_id`` (symlink-safe)."""
+        self._check_unresolved_sidecar_chain("pilots")
+        pilots_dir = self._root / "pilots"
+        if not pilots_dir.exists():
+            return []
+        if pilots_dir.is_symlink() or not pilots_dir.is_dir():
+            raise WorkspaceSecurityError("INVALID_FILE_TYPE", "Katalog pilots/ nie jest zwykłym katalogiem.")
+        cases: list[PilotCase] = []
+        seen_lower: set[str] = set()
+        for entry in sorted(pilots_dir.iterdir(), key=lambda p: p.name):
+            # Strict lowercase .json prevents Linux *.JSON mismatch with pilot_case_path().
+            if entry.suffix != ".json":
+                continue
+            if entry.is_symlink():
+                raise WorkspaceSecurityError(
+                    "SYMLINK_FORBIDDEN", "Wykryto dowiązanie symboliczne w katalogu pilots/."
+                )
+            cid = entry.stem
+            if not SAFE_PILOT_ID_RE.match(cid) or cid.upper() in _WINDOWS_RESERVED_STEMS:
+                continue
+            lower_key = cid.lower()
+            if lower_key in seen_lower:
+                raise WorkspaceConflictError(
+                    "PILOT_CASE_EXISTS",
+                    f"Kolizja wielkości liter identyfikatora przypadku pilotażowego '{cid}'.",
+                )
+            seen_lower.add(lower_key)
+            cases.append(self.read_pilot_case(cid))
+        return cases
+
+    def save_pilot_case(self, case: PilotCase, *, overwrite: bool = True) -> tuple[Path, PilotCase]:
+        """Atomically persist a ``PilotCase`` sidecar inside ``workspace/pilots/`` (file-locked)."""
+        target = self.pilot_case_path(case.case_id)
+        with self._file_lock(f"pilot:{case.case_id.lower()}"):
+            if not overwrite and target.exists():
+                raise WorkspaceConflictError(
+                    "PILOT_CASE_EXISTS",
+                    f"Przypadek pilotażowy '{case.case_id}' już istnieje.",
+                )
+            stamped = case.model_copy(update={"updated_at_utc": utc_now_iso()})
+            payload = (stamped.model_dump_json(indent=2) + "\n").encode("utf-8")
+            if len(payload) > MAX_PILOT_JSON_BYTES:
+                raise WorkspaceSecurityError(
+                    "FILE_TOO_LARGE",
+                    f"Plik przypadku pilotażowego przekracza limit rozmiaru ({MAX_PILOT_JSON_BYTES} B).",
+                )
+            self._ensure_safe_sidecar_dir("pilots")
+            _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+            _write_atomic(target, payload, "Nie udało się zapisać pliku przypadku pilotażowego.")
+            return target, stamped
+
+    def delete_pilot_case(self, case_id: str) -> None:
+        """Delete one ``PilotCase`` sidecar without touching any ``Apartment`` files (file-locked)."""
+        target = self.pilot_case_path(case_id)
+        with self._file_lock(f"pilot:{case_id.lower()}"):
+            if not target.exists():
+                raise WorkspaceNotFoundError(f"Nie znaleziono przypadku pilotażowego '{case_id}'.")
+            _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+            try:
+                target.unlink()
+            except FileNotFoundError as exc:
+                raise WorkspaceNotFoundError(f"Nie znaleziono przypadku pilotażowego '{case_id}'.") from exc
+            except OSError as exc:
+                raise WorkspaceError("IO_ERROR", "Nie udało się usunąć pliku przypadku pilotażowego.") from exc

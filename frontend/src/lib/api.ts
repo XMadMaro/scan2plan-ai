@@ -73,6 +73,11 @@ import type {
   UploadPhotoResponse,
   ValidationReport,
   VectorizationInput,
+  PilotCase,
+  PilotCaseEvaluation,
+  PilotEvaluateRequest,
+  PilotExportRequest,
+  PilotListResponse,
 } from "@/types/api";
 
 export const SCAN2PLAN_CLIENT_HEADER = "local-editor";
@@ -709,6 +714,45 @@ export const scan2planApi = {
       `/api/sessions/${encodeURIComponent(sessionId)}/takeoff/export`,
       body,
       `przedmiar.${body.format}`,
+    ),
+
+  listPilots: (signal?: AbortSignal) =>
+    requestJson<PilotListResponse>("/api/pilots", { signal }),
+
+  createPilot: (pilotCase: Partial<PilotCase> & Pick<PilotCase, "case_id" | "title">) =>
+    requestJson<PilotCaseEvaluation>("/api/pilots", {
+      method: "POST",
+      body: pilotCase,
+    }),
+
+  getPilot: (caseId: string, signal?: AbortSignal) =>
+    requestJson<PilotCaseEvaluation>(`/api/pilots/${encodeURIComponent(caseId)}`, { signal }),
+
+  updatePilot: (caseId: string, pilotCase: PilotCase) =>
+    requestJson<PilotCaseEvaluation>(`/api/pilots/${encodeURIComponent(caseId)}`, {
+      method: "PUT",
+      body: pilotCase,
+    }),
+
+  deletePilot: (caseId: string) =>
+    requestJson<void>(`/api/pilots/${encodeURIComponent(caseId)}`, {
+      method: "DELETE",
+    }),
+
+  evaluatePilot: (caseId: string, body: PilotEvaluateRequest) =>
+    requestJson<PilotCaseEvaluation>(`/api/pilots/${encodeURIComponent(caseId)}/evaluate`, {
+      method: "POST",
+      body,
+    }),
+
+  exportPilotCohort: (body: PilotExportRequest) =>
+    downloadPostBlob("/api/pilots/export", body, `raport_pilotazowy_zbiorczy.${body.format}`),
+
+  exportSinglePilot: (caseId: string, body: PilotExportRequest) =>
+    downloadPostBlob(
+      `/api/pilots/${encodeURIComponent(caseId)}/export`,
+      body,
+      `pilot_${caseId}.${body.format}`,
     ),
 };
 

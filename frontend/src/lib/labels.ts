@@ -1,11 +1,15 @@
 import type {
   ApartmentState,
+  CaptureMethod,
   CeilingFinishKind,
   ChangeEventKind,
   ChangeKind,
+  ChecklistStatus,
   DiffExportFormat,
   DiffViewMode,
   DocumentCategory,
+  EquipmentKind,
+  FeedbackSeverity,
   FloorFinishKind,
   HistoricalSubject,
   MatchMethod,
@@ -17,7 +21,9 @@ import type {
   OpeningDeductionMode,
   OpeningType,
   OwnerKind,
+  ParticipantRole,
   PhotoElementKind,
+  PilotStatus,
   ProposalStatus,
   SearchResultKind,
   SiteContextSourceKind,
@@ -25,6 +31,7 @@ import type {
   StructuralWarningSeverity,
   SwingDirection,
   TakeoffWarningSeverity,
+  TimePhase,
   TranscriptOrigin,
   ValidationSeverity,
   ValueOrigin,
@@ -428,4 +435,67 @@ export const TAKEOFF_WARNING_SEVERITY_LABELS: Record<TakeoffWarningSeverity, str
   INFO: "Informacja",
   WARNING: "Ostrzeżenie",
   CRITICAL: "Krytyczne",
+};
+
+export const PILOT_DRAFT_NOTICE_PL = "DOKUMENTACJA ROBOCZA – DO WERYFIKACJI";
+
+export const PILOT_DISCLAIMER_PL =
+  "RAPORT PILOTAŻOWY – NIE ZASTĘPUJE FORMALNEGO ODBIORU BUDOWLANEGO ANI PROJEKTU. Progi tolerancji i wskaźnik gotowości mają charakter wyłącznie informacyjny.";
+
+export const PILOT_STATUS_LABELS: Record<PilotStatus, string> = {
+  draft: "Szkic",
+  in_progress: "W toku",
+  completed: "Zakończony",
+  archived: "Zarchiwizowany",
+};
+
+export const PARTICIPANT_ROLE_LABELS: Record<ParticipantRole, string> = {
+  operator: "Operator",
+  architect: "Architekt",
+  inspector: "Inspektor",
+  owner: "Właściciel",
+  other: "Inny",
+};
+
+export const EQUIPMENT_LABELS: Record<EquipmentKind, string> = {
+  laser_rangefinder: "Dalmierz laserowy",
+  tape_measure: "Taśma stalowa",
+  android_camera: "Aparat Android",
+  ios_lidar: "iOS LiDAR",
+  archival_underlay: "Podkład archiwalny",
+  voice_recorder: "Nagranie głosowe",
+  other: "Inny",
+};
+
+export const CAPTURE_METHOD_LABELS: Record<CaptureMethod, string> = {
+  triangulation: "Triangulacja (dalmierz)",
+  underlay_vectorization: "Wektoryzacja podkładu",
+  editor_manual: "Ręcznie w edytorze",
+  imported_scan: "Import skanu",
+  mixed: "Mieszana",
+};
+
+export const TIME_PHASE_LABELS: Record<TimePhase, string> = {
+  field_measurement: "Pomiar w terenie",
+  underlay_calibration: "Kalibracja podkładu",
+  vectorization_editing: "Wektoryzacja i edycja",
+  documentation_photos: "Dokumentacja i zdjęcia",
+  takeoff_export: "Przedmiar i eksport",
+  review_qa: "Przegląd i kontrola jakości",
+  other: "Inne",
+};
+
+export const CHECKLIST_STATUS_LABELS: Record<ChecklistStatus, string> = {
+  pending: "Do wykonania",
+  passed: "Zaliczone",
+  failed: "Niezaliczone",
+  not_applicable: "Nie dotyczy",
+};
+
+export const FEEDBACK_SEVERITY_LABELS: Record<FeedbackSeverity, string> = {
+  BLOCKER: "Krytyczne (BLOCKER)",
+  HIGH: "Wysokie",
+  MEDIUM: "Średnie",
+  LOW: "Niskie",
+  PRAISE: "Pozytywne",
 };

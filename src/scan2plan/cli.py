@@ -1653,6 +1653,99 @@ def build_parser() -> argparse.ArgumentParser:
     )
     to_parser.set_defaults(func=_cmd_takeoff)
 
+    # ---- v1.0 Business Pilot CLI (`pilot`) ----
+    pilot_parser = subparsers.add_parser(
+        "pilot",
+        help="Rejestr pilotażu mieszkań, pomiar dokładności/czasu i raporty PDF/CSV/JSON/XLSX (v1.0).",
+    )
+    pilot_sub = pilot_parser.add_subparsers(dest="pilot_action", required=True)
+
+    p_init = pilot_sub.add_parser("init", help="Utwórz nowy przypadek pilotażowy.")
+    p_init.add_argument("--workspace", required=True)
+    p_init.add_argument("--case-id", required=True)
+    p_init.add_argument("--title", required=True)
+    p_init.add_argument("--project", default=None)
+    p_init.add_argument("--reference", default=None)
+    p_init.add_argument("--object-profile", default=None)
+    p_init.add_argument(
+        "--method",
+        choices=("triangulation", "underlay_vectorization", "editor_manual", "imported_scan", "mixed"),
+        default="triangulation",
+    )
+    p_init.set_defaults(func=_cmd_pilot)
+
+    p_list = pilot_sub.add_parser("list", help="Lista przypadków pilotażowych i podsumowanie.")
+    p_list.add_argument("--workspace", required=True)
+    p_list.set_defaults(func=_cmd_pilot)
+
+    p_time = pilot_sub.add_parser("log-time", help="Dodaj wpis czasu pracy dla fazy pilotażu.")
+    p_time.add_argument("--workspace", required=True)
+    p_time.add_argument("--case-id", required=True)
+    p_time.add_argument("--entry-id", required=True)
+    p_time.add_argument(
+        "--phase",
+        choices=(
+            "field_measurement",
+            "underlay_calibration",
+            "vectorization_editing",
+            "documentation_photos",
+            "takeoff_export",
+            "review_qa",
+            "other",
+        ),
+        required=True,
+    )
+    p_time.add_argument(
+        "--role",
+        choices=("operator", "architect", "inspector", "owner", "other"),
+        default="operator",
+    )
+    p_time.add_argument("--minutes", type=float, required=True)
+    p_time.add_argument("--baseline-minutes", type=float, default=None)
+    p_time.add_argument("--baseline-source", default=None)
+    p_time.add_argument("--note", default=None)
+    p_time.set_defaults(func=_cmd_pilot)
+
+    p_sample = pilot_sub.add_parser("add-sample", help="Dodaj próbkę kontrolną z dalmierza/taśmy.")
+    p_sample.add_argument("--workspace", required=True)
+    p_sample.add_argument("--case-id", required=True)
+    p_sample.add_argument("--sample-id", required=True)
+    p_sample.add_argument("--label", required=True)
+    p_sample.add_argument("--reference-m", type=float, required=True)
+    p_sample.add_argument("--measured-m", type=float, required=True)
+    p_sample.add_argument("--element-id", default=None)
+    p_sample.set_defaults(func=_cmd_pilot)
+
+    p_chk = pilot_sub.add_parser("check", help="Ustaw status punktu checklisty pilotażowej.")
+    p_chk.add_argument("--workspace", required=True)
+    p_chk.add_argument("--case-id", required=True)
+    p_chk.add_argument("--item-id", required=True)
+    p_chk.add_argument("--status", choices=("pending", "passed", "failed", "not_applicable"), required=True)
+    p_chk.add_argument("--note", default=None)
+    p_chk.set_defaults(func=_cmd_pilot)
+
+    p_fb = pilot_sub.add_parser("feedback", help="Dodaj uwagę architekta/inspektora/operatora.")
+    p_fb.add_argument("--workspace", required=True)
+    p_fb.add_argument("--case-id", required=True)
+    p_fb.add_argument("--feedback-id", required=True)
+    p_fb.add_argument("--role", choices=("operator", "architect", "inspector", "owner", "other"), required=True)
+    p_fb.add_argument("--severity", choices=("BLOCKER", "HIGH", "MEDIUM", "LOW", "PRAISE"), required=True)
+    p_fb.add_argument("--area", required=True)
+    p_fb.add_argument("--message", required=True)
+    p_fb.set_defaults(func=_cmd_pilot)
+
+    p_eval = pilot_sub.add_parser("evaluate", help="Wylicz deterministyczną ocenę przypadku lub kohorty.")
+    p_eval.add_argument("--workspace", required=True)
+    p_eval.add_argument("--case-id", default=None)
+    p_eval.set_defaults(func=_cmd_pilot)
+
+    p_rep = pilot_sub.add_parser("report", help="Wyeksportuj zweryfikowany raport pilotażowy.")
+    p_rep.add_argument("--workspace", required=True)
+    p_rep.add_argument("--case-id", default=None)
+    p_rep.add_argument("--format", choices=("json", "csv", "pdf", "xlsx"), default="pdf")
+    p_rep.add_argument("--output", "-o", required=True)
+    p_rep.set_defaults(func=_cmd_pilot)
+
     return parser
 
 
@@ -2202,6 +2295,152 @@ def _cmd_takeoff(args: argparse.Namespace) -> int:
         WorkspaceError,
     ) as exc:
         print(f"BŁĄD przedmiaru: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_pilot(args: argparse.Namespace) -> int:
+    from scan2plan.documentation import DocsDependencyError
+    from scan2plan.pilot_engine import evaluate_pilot_case, summarize_pilot_cohort
+    from scan2plan.pilot_export import (
+        export_pilot_csv,
+        export_pilot_json,
+        export_pilot_pdf,
+        export_pilot_xlsx,
+    )
+    from scan2plan.pilot_models import (
+        ControlCheckSample,
+        PilotCase,
+        PilotError,
+        PilotFeedbackItem,
+        TimeEntry,
+        utc_now_iso,
+    )
+
+    try:
+        store = WorkspaceStore(Path(args.workspace))
+        action = args.pilot_action
+
+        if action == "init":
+            case = PilotCase(
+                case_id=args.case_id,
+                title=args.title,
+                project_relative_path=args.project,
+                reference_relative_path=args.reference,
+                object_profile=args.object_profile,
+                capture_method=args.method,
+            )
+            _p, saved = store.save_pilot_case(case, overwrite=False)
+            print(saved.model_dump_json(indent=2))
+            return 0
+
+        if action == "list":
+            cases = store.list_pilot_cases()
+            evals = [evaluate_pilot_case(c) for c in cases]
+            print(summarize_pilot_cohort(evals).model_dump_json(indent=2))
+            return 0
+
+        if action == "log-time":
+            case = store.read_pilot_case(args.case_id)
+            entry = TimeEntry(
+                entry_id=args.entry_id,
+                phase=args.phase,
+                actor_role=args.role,
+                actual_minutes=args.minutes,
+                baseline_minutes=args.baseline_minutes,
+                baseline_source=args.baseline_source,
+                note=args.note,
+            )
+            updated = case.model_copy(update={"time_entries": (*case.time_entries, entry)})
+            _p, saved = store.save_pilot_case(updated, overwrite=True)
+            print(saved.model_dump_json(indent=2))
+            return 0
+
+        if action == "add-sample":
+            case = store.read_pilot_case(args.case_id)
+            sample = ControlCheckSample(
+                sample_id=args.sample_id,
+                label=args.label,
+                reference_m=args.reference_m,
+                measured_m=args.measured_m,
+                element_id=args.element_id,
+            )
+            updated = case.model_copy(update={"control_samples": (*case.control_samples, sample)})
+            _p, saved = store.save_pilot_case(updated, overwrite=True)
+            print(saved.model_dump_json(indent=2))
+            return 0
+
+        if action == "check":
+            case = store.read_pilot_case(args.case_id)
+            found = False
+            next_items = []
+            for item in case.checklist:
+                if item.item_id == args.item_id:
+                    found = True
+                    next_items.append(
+                        item.model_copy(
+                            update={
+                                "status": args.status,
+                                "note": args.note if args.note is not None else item.note,
+                                "updated_at_utc": utc_now_iso(),
+                            }
+                        )
+                    )
+                else:
+                    next_items.append(item)
+            if not found:
+                raise PilotError(f"Nie znaleziono punktu checklisty '{args.item_id}'.")
+            updated = case.model_copy(update={"checklist": tuple(next_items)})
+            _p, saved = store.save_pilot_case(updated, overwrite=True)
+            print(saved.model_dump_json(indent=2))
+            return 0
+
+        if action == "feedback":
+            case = store.read_pilot_case(args.case_id)
+            fb = PilotFeedbackItem(
+                feedback_id=args.feedback_id,
+                actor_role=args.role,
+                severity=args.severity,
+                area=args.area,
+                message_pl=args.message,
+            )
+            updated = case.model_copy(update={"feedback": (*case.feedback, fb)})
+            _p, saved = store.save_pilot_case(updated, overwrite=True)
+            print(saved.model_dump_json(indent=2))
+            return 0
+
+        def _eval_case(c: PilotCase):
+            p_apt = store.read_apartment(c.project_relative_path)[1] if c.project_relative_path else None
+            r_apt = store.read_apartment(c.reference_relative_path)[1] if c.reference_relative_path else None
+            return evaluate_pilot_case(c, pilot_apt=p_apt, reference_apt=r_apt)
+
+        if action == "evaluate":
+            if args.case_id:
+                ev = _eval_case(store.read_pilot_case(args.case_id))
+                print(ev.model_dump_json(indent=2))
+            else:
+                evals = [_eval_case(c) for c in store.list_pilot_cases()]
+                print(summarize_pilot_cohort(evals).model_dump_json(indent=2))
+            return 0
+
+        if action == "report":
+            cases = [store.read_pilot_case(args.case_id)] if args.case_id else store.list_pilot_cases()
+            evals = [_eval_case(c) for c in cases]
+            out_path = Path(args.output)
+            if args.format == "json":
+                receipt = export_pilot_json(evals, out_path)
+            elif args.format == "csv":
+                receipt = export_pilot_csv(evals, out_path)
+            elif args.format == "pdf":
+                receipt = export_pilot_pdf(evals, out_path)
+            else:
+                receipt = export_pilot_xlsx(evals, out_path)
+            print(f"OK: Zapisano i zweryfikowano raport pilotażowy ({receipt.format}): {receipt.path}")
+            return 0
+
+        print(f"BŁĄD pilotażu: nieznana akcja '{action}'.", file=sys.stderr)
+        return 1
+    except (DocsDependencyError, PilotError, OSError, ValidationError, ValueError, WorkspaceError) as exc:
+        print(f"BŁĄD pilotażu: {exc}", file=sys.stderr)
         return 1
 
 

@@ -1,6 +1,6 @@
 # ROADMAP.md – Scan2Plan AI
 
-Aktualny etap: **v0.9 – Quantity Takeoff** (`ZATWIERDZONY` — `0.9.0`, `009A–009D ZATWIERDZONY`; v0.8 `0.8.0` `ZATWIERDZONY`, v0.7.1 `ZATWIERDZONY`, v0.7 `ZATWIERDZONY`, v0.6 `ZATWIERDZONY`, v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
+Aktualny etap: **v1.0 – Business Pilot** (`REVIEW` — `010A–010D` zweryfikowane, re-audyt `ZATWIERDZALNE`; v0.9 `0.9.0` `ZATWIERDZONY`, v0.8 `0.8.0` `ZATWIERDZONY`, v0.7.1 `ZATWIERDZONY`, v0.7 `ZATWIERDZONY`, v0.6 `ZATWIERDZONY`, v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
 
 ## v0.1 – Geometry Core `[UKOŃCZONY – REVIEW]`
 - Python 3.12, Pydantic v2, JSON, Shapely.
@@ -70,7 +70,11 @@ Aktualny etap: **v0.9 – Quantity Takeoff** (`ZATWIERDZONY` — `0.9.0`, `009A�
 - Powierzchnie podłóg, sufitów i ścian netto (po odjęciu otworów).
 - Zestawienia materiałów (tynki, malowanie, płytki, listwy, rozbiórki) i przedmiary XLSX.
 
-## v1.0 – Business Pilot
+## v1.0 – Business Pilot `[REVIEW]`
+- **010A `[REVIEW]`**: `pilot_models.py`, `pilot_engine.py` (reużycie `compare_apartments()`, progi informacyjne `±20 mm` / `±1,0%`, oszczędności wyłącznie dla parowanego podzbioru z `baseline_minutes` + `baseline_source`, brak stawek PLN), `test_pilot_engine.py`, `test_pilot_properties.py` (`Hypothesis`).
+- **010B `[REVIEW]`**: `pilot_export.py` (`JSON`/`CSV` UTF-8 BOM/`PDF` ReportLab+`pypdf`/opcjonalny `XLSX` `[docs]`, polskie etykiety, formula-injection guard, `DRAFT`/`RAPORT PILOTAŻOWY`), `docs/pilot_protocol_pl.md` (pod Android + dalmierz laserowy), `test_pilot_exports.py`.
+- **010C `[REVIEW]`**: `workspace.py` (`pilots/` z `_file_lock`, wykluczenie z `/api/projects` i `property_db`, guard symlinków/nazw Windows/`.json`), `pilot_api.py` (`APIRouter /api/pilots`), integracja `api.py`/`cli.py` (`scan2plan pilot`), `test_pilot_api.py`, `test_cli_pilot.py`.
+- **010D `[REVIEW]`**: lazy-loaded `PilotDialog.tsx` (`React.lazy` + `LazyErrorBoundary`, `isDirty` guard, 2-etapowe usuwanie, usuwanie pojedynczych wierszy, główny chunk Vite `447.67 kB < 500 kB`), `TopBar.tsx` (`Pilot`/`Porównaj` `hidden 2xl:inline`), `App.tsx`, `PilotDialog.test.tsx`, `ruff`/`947 pytest`/`tsc`/`61 Vitest`/`vite build`, live UI `10/10 PASS` (`1440×900`, `1280×800`, `1106×800`), re-audyt `ZATWIERDZALNE`.
 - Testy na rzeczywistych mieszkaniach z udziałem architekta i inspektora.
 - Pomiar dokładności, czasu pracy, oszczędności i raport pilotażowy.
 
@@ -91,3 +95,10 @@ Aktualny etap: **v0.9 – Quantity Takeoff** (`ZATWIERDZONY` — `0.9.0`, `009A�
 - IFC (`IfcOpenShell`), BIM, Three.js, cyfrowy model budynków.
 - Bryła 3D budynku (zewnętrzna): lokalny import otwartych danych `CityGML LoD1/LoD2` oraz weryfikacja chmurą punktów `ALS LiDAR` (`.laz`) z Geoportalu/GUGiK (zgodne z `local-first`, legalny eksport lokalny, status `unverified` – nie zastępuje pomiaru geodezyjnego).
 - Opcjonalne tło poglądowe online: Google Maps Photorealistic 3D Tiles (wyłącznie jako niecache'owany podgląd wizualny z osobnym kluczem API; zakaz trwałego zapisu/ekstrakcji siatki 3D i użycia jako źródła prawdy geometrycznej).
+
+## Backlog inspiracji UX / rozszerzeń (po v1.0, `local-first`)
+- Pływający podgląd 2.5D (PiP) obok rzutu 2D oparty wyłącznie na rzeczywistych `height_m` (brak wysokości = płaski obrys, bez zgadywania `2,7 m`).
+- Szybkie przełączniki przy krawędzi płótna: jednostki prezentacji (`m` / `cm` / `mm`, model zawsze w `m`), siatka, przyciąganie (domyślnie wyłączone na podkładzie), wymiary.
+- Warstwy robocze i branżowe: osobne eksporty warstw (`ściany`/`otwory`/`wymiary`/`etykiety`), przełącznik „Pomiń tekst/adnotacje” przy imporcie DXF/podkładu oraz przyszły sidecar punktów instalacji (elektryka, wod-kan, oświetlenie) z `MeasurementSource` i `VerificationStatus`.
+- Rozszerzenie ekranu startowego `Nowy projekt`: opcjonalne puste szablony typowych układów (np. kawalerka / 2–3 pokoje) wyłącznie jako szkic startowy (`unverified`) oraz 1-klikowe przejścia między modułami bez ręcznego pobierania i ponownego wgrywania pliku.
+- Poza zakresem (świadomie odrzucone względem `floor-plan.ai`): `Text-to-Plan` / generowanie geometrii z obrazu AI jako źródło prawdy, chmura, logowanie, kredyty/paywall na DXF, `Virtual Staging` i domyślne dopisywanie brakujących wymiarów.

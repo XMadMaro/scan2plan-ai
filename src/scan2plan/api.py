@@ -149,6 +149,9 @@ from scan2plan.property_models import (
 from scan2plan.photo_pdf_export import PhotoPdfError, PhotoPdfVerificationError
 from scan2plan.scene import SceneDTO
 from scan2plan.svg_export import SvgVerificationError, export_svg
+from scan2plan.pilot_api import create_pilot_router
+from scan2plan.pilot_export import PilotExportVerificationError
+from scan2plan.pilot_models import PilotError
 from scan2plan.takeoff_api import create_takeoff_router
 from scan2plan.takeoff_models import TakeoffError
 from scan2plan.takeoff_xlsx_export import TakeoffExportVerificationError
@@ -1424,6 +1427,23 @@ def create_app(
             ),
         )
 
+    @app.exception_handler(PilotError)
+    async def _handle_pilot_error(_request: Request, exc: PilotError) -> JSONResponse:
+        return _error_json(422, "PILOT_ERROR", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(PilotExportVerificationError)
+    async def _handle_pilot_verify(_request: Request, exc: PilotExportVerificationError) -> JSONResponse:
+        return _error_json(
+            500,
+            "PILOT_EXPORT_VERIFICATION_FAILED",
+            _sanitize_error_message(str(exc), store.root),
+            details=(
+                [_sanitize_error_message(r, store.root) for r in exc.result.failure_reasons]
+                if exc.result.failure_reasons
+                else None
+            ),
+        )
+
     @app.exception_handler(DiffDocxVerificationError)
     async def _handle_diff_docx_verify(_request: Request, exc: DiffDocxVerificationError) -> JSONResponse:
         return _error_json(
@@ -2364,6 +2384,15 @@ def create_app(
             store=store,
             lock=lock,
             get_session_or_404=_get_session_or_404,
+            sanitize_download_stem=_sanitize_download_stem,
+        )
+    )
+
+    # Business Pilot tracking, evaluation & verified PDF/CSV/JSON/XLSX reports (v1.0 – TASK 010C)
+    app.include_router(
+        create_pilot_router(
+            store=store,
+            lock=lock,
             sanitize_download_stem=_sanitize_download_stem,
         )
     )
