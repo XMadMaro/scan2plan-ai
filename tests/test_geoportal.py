@@ -518,3 +518,9 @@ def test_uldk_urls_keep_literal_commas_required_by_live_server() -> None:
     assert "result=teryt,geom_wkt" in url_xy
     url_id = build_uldk_parcel_by_id_url("141201_1.0001.6509")
     assert "%2C" not in url_id
+
+    from scan2plan.geoportal import build_orto_wms_111_url
+
+    url_wms = build_orto_wms_111_url((677000.0, 481540.0, 677100.0, 481640.0), width_px=512, height_px=512)
+    assert "BBOX=677000.000,481540.000,677100.000,481640.000" in url_wms
+    assert "%2C" not in url_wms

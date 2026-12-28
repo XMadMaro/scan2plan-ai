@@ -302,6 +302,7 @@ export function CatalogDialog({
   React.useEffect(() => {
     if (!open) return;
     setError(null);
+    setTab("properties");
     setStatusMsg(null);
     setCleanupWarnings([]);
     setPendingForceDelete(null);
@@ -312,14 +313,18 @@ export function CatalogDialog({
     setEditingUnitId(null);
     setUnitForm(EMPTY_UNIT_FORM);
     setSearchQuery("");
+    setSearchKind("");
     setSearchResults(null);
     setSearchEngine(null);
+    setDocCategoryFilter("");
     setDocTitle("");
     setDocNotes("");
     setLinkFileCandidate("");
     setBackupOverwrite(false);
     setDocOwnerKind("building");
+    setDocOwnerId("");
     setCtxOwnerKind("building");
+    setCtxOwnerId("");
     docOwnerInitRef.current = false;
     ctxOwnerInitRef.current = false;
     void loadCatalog();
@@ -979,7 +984,10 @@ export function CatalogDialog({
                           <a
                             href={scan2planApi.catalogDocumentFileUrl(item.entity_id)}
                             download
-                            className="inline-flex h-7 items-center gap-1 rounded border border-slate-300 bg-white px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                            aria-disabled={busy}
+                            className={`inline-flex h-7 items-center gap-1 rounded border border-slate-300 bg-white px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50 ${
+                              busy ? "pointer-events-none opacity-50" : ""
+                            }`}
                           >
                             <Download className="h-3 w-3" />
                             Pobierz

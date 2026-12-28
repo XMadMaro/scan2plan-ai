@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CatalogDialog } from "@/components/CatalogDialog";
-import { NorthCompassRose } from "@/components/SiteContextTab";
+import { NorthCompassRose, formatAngleInput } from "@/components/SiteContextTab";
 import { GEOPORTAL_DISCLAIMER_PL } from "@/lib/labels";
 import type {
   BuildingRecord,
@@ -121,6 +121,8 @@ describe("NorthCompassRose", () => {
     expect(screen.getByText("N: 357,95°")).toBeInTheDocument();
     const g = screen.getByTestId("north-compass-rose").querySelector("g[transform]");
     expect(g?.getAttribute("transform")).toBe("rotate(357.954 40 40)");
+    expect(formatAngleInput(1e-7)).toBe("0,0000001");
+    expect(formatAngleInput(359.9999)).toBe("359,9999");
   });
 });
 

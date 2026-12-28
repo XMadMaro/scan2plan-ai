@@ -2,7 +2,7 @@
 
 - **Aktualna wersja**: **v0.8 – Property Management** (`ZATWIERDZONY` — `008A–008D` zatwierdzone przez użytkownika, niezacommitowane wraz z `v0.7.1`; `v0.7` w `d183494`/`9e79ec1`; `v0.6` w `d7403cb`; `v0.5` w `4f1addc`; `v0.4.0` w release `0.4.0`).
 - **Pełna historia sesji v0.1–v0.6**: [docs/archive/PROGRESS_v01_v06.md](docs/archive/PROGRESS_v01_v06.md) (zachowana bezstratnie).
-- **Wersja pakietu**: `0.4.0` w `pyproject.toml` / `src/scan2plan/__init__.py` / `frontend/package.json` (do ewentualnego podbicia w osobnym zadaniu).
+- **Wersja pakietu**: `0.8.0` w `pyproject.toml`, `src/scan2plan/__init__.py`, `frontend/package.json` i `frontend/package-lock.json` (podbite z `0.4.0`).
 
 ## Ukończone etapy
 - **v0.1 – Geometry Core** (`schema_version="1.0"`, `UKOŃCZONY – REVIEW`): model pojedynczego pokoju, walidacja, DXF R2010, poglądowy PDF, CLI, `Hypothesis`.

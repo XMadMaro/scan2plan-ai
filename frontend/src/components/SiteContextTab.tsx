@@ -129,7 +129,9 @@ export function NorthCompassRose({ northAngleDeg, size = 76 }: NorthCompassRoseP
 
 export function formatAngleInput(angle: number | null | undefined): string {
   if (angle === null || angle === undefined || !Number.isFinite(angle)) return "";
-  return String(angle).replace(".", ",");
+  const raw = String(angle);
+  const plain = /[eE]/.test(raw) ? angle.toFixed(8).replace(/\.?0+$/, "") : raw;
+  return plain.replace(".", ",");
 }
 
 interface SiteContextTabProps {
@@ -189,7 +191,20 @@ export function SiteContextTab({
   const [northDrafts, setNorthDrafts] = React.useState<Record<string, string>>({});
 
   const seqRef = React.useRef(0);
+  const localBusyRef = React.useRef(false);
   const ownerOptions = ownerKind === "building" ? buildings : units;
+
+  React.useEffect(() => {
+    localBusyRef.current = busy;
+  }, [busy]);
+
+  const setBusySync = React.useCallback(
+    (next: boolean) => {
+      localBusyRef.current = next;
+      onBusyChange(next);
+    },
+    [onBusyChange],
+  );
 
   // Reset opt-in network consent whenever owner changes
   React.useEffect(() => {
@@ -227,7 +242,7 @@ export function SiteContextTab({
   const handleOfflineFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
+    if (!file || busy || localBusyRef.current) return;
     if (!ownerId) {
       onError("Wybierz najpierw budynek lub lokal, do którego przypisać kontekst działki.");
       return;
@@ -240,7 +255,7 @@ export function SiteContextTab({
       onError("Plik kontekstu działki jest pusty lub przekracza limit 10 MB.");
       return;
     }
-    onBusyChange(true);
+    setBusySync(true);
     try {
       const b64 = await fileToBase64(file);
       const rec = await scan2planApi.catalogImportContext({
@@ -261,11 +276,12 @@ export function SiteContextTab({
     } catch (err) {
       onError(err instanceof ApiError ? `${err.message} [${err.code}]` : "Błąd importu pliku kontekstu.");
     } finally {
-      onBusyChange(false);
+      setBusySync(false);
     }
   };
 
   const handleFetchUldk = async () => {
+    if (busy || localBusyRef.current) return;
     if (!allowNetwork) {
       onError("Najpierw jawnie zaznacz zgodę na połączenie HTTPS z GUGiK / Geoportal.");
       return;
@@ -300,7 +316,7 @@ export function SiteContextTab({
       onError("Podaj poprawne współrzędne liczbowe X i Y (z przecinkiem lub kropką).");
       return;
     }
-    onBusyChange(true);
+    setBusySync(true);
     try {
       const rec = await scan2planApi.catalogFetchUldk(payload);
       onStatus(`Pobrano działkę ULDK '${rec.parcel_teryt_id ?? rec.context_id}' (status: niezweryfikowane).`);
@@ -314,11 +330,12 @@ export function SiteContextTab({
       );
     } finally {
       setAllowNetwork(false);
-      onBusyChange(false);
+      setBusySync(false);
     }
   };
 
   const handleFetchOrtho = async () => {
+    if (busy || localBusyRef.current) return;
     if (!allowNetwork) {
       onError("Najpierw jawnie zaznacz zgodę na połączenie HTTPS z GUGiK / Geoportal.");
       return;
@@ -349,7 +366,7 @@ export function SiteContextTab({
       onError("Rozmiar ortofotomapy musi mieścić się w zakresie 64–2048 px.");
       return;
     }
-    onBusyChange(true);
+    setBusySync(true);
     try {
       const rec = await scan2planApi.catalogFetchOrthophoto({
         owner_kind: ownerKind,
@@ -371,11 +388,12 @@ export function SiteContextTab({
       );
     } finally {
       setAllowNetwork(false);
-      onBusyChange(false);
+      setBusySync(false);
     }
   };
 
   const handleSaveNorthAngle = async (contextId: string) => {
+    if (busy || localBusyRef.current) return;
     const raw = (northDrafts[contextId] ?? "").trim();
     let angle: number | null = null;
     if (raw !== "") {
@@ -386,7 +404,7 @@ export function SiteContextTab({
       }
       angle = parsed;
     }
-    onBusyChange(true);
+    setBusySync(true);
     try {
       await scan2planApi.catalogUpdateContextNorthAngle(contextId, angle);
       onStatus(
@@ -398,12 +416,13 @@ export function SiteContextTab({
     } catch (err) {
       onError(err instanceof ApiError ? `${err.message} [${err.code}]` : "Błąd zapisu kąta północy.");
     } finally {
-      onBusyChange(false);
+      setBusySync(false);
     }
   };
 
   const handleDeleteContext = async (contextId: string) => {
-    onBusyChange(true);
+    if (busy || localBusyRef.current) return;
+    setBusySync(true);
     try {
       const res = await scan2planApi.catalogDeleteContext(contextId);
       onStatus(`Usunięto kontekst działki '${contextId}'.`, res.cleanup_warnings);
@@ -412,7 +431,7 @@ export function SiteContextTab({
     } catch (err) {
       onError(err instanceof ApiError ? `${err.message} [${err.code}]` : "Błąd usuwania kontekstu działki.");
     } finally {
-      onBusyChange(false);
+      setBusySync(false);
     }
   };
 

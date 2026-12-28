@@ -861,9 +861,10 @@ def fetch_geoportal_bytes(
         if parsed.query:
             target = f"{target}?{parsed.query}"
 
-        conn = connector(host, pinned_ip, timeout_s)
+        conn: Any = None
         try:
             try:
+                conn = connector(host, pinned_ip, timeout_s)
                 conn.request(
                     "GET",
                     target,
@@ -917,7 +918,8 @@ def fetch_geoportal_bytes(
                     "Spróbuj ponownie później lub użyj importu offline.",
                 ) from exc
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     raise GeoportalSecurityError(
         "TOO_MANY_REDIRECTS",
@@ -1022,7 +1024,8 @@ def build_orto_wms_111_url(
             "BBOX": f"{min_x:.3f},{min_y:.3f},{max_x:.3f},{max_y:.3f}",
             "WIDTH": str(width_px),
             "HEIGHT": str(height_px),
-        }
+        },
+        safe=",",
     )
     return f"{ORTO_WMS_ENDPOINT}?{qs}"
 

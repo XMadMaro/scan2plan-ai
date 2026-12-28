@@ -578,3 +578,10 @@ def test_catalog_delete_cleanup_warning_does_not_leak_host_path(
     assert "Permission denied" in warnings[0]
     assert str(ws) not in warnings[0]
     assert str(tmp_path) not in warnings[0]
+
+    # Boundary safety: /tmp/ws must NOT match /tmp/ws2 prefix
+    from scan2plan.property_api import _sanitize_cleanup_detail
+
+    san = _sanitize_cleanup_detail(ValueError("err in /srv/custom_ws and /srv/custom_ws2/file"), Path("/srv/custom_ws"))
+    assert "<workspace>" in san
+    assert "<workspace>2" not in san

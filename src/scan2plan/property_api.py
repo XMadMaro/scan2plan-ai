@@ -219,7 +219,8 @@ def _parse_strict_bool_query(raw: str, name: str) -> bool:
 def _sanitize_cleanup_detail(exc: BaseException, workspace_root: Path) -> str:
     """Format a deletion failure without leaking host filesystem paths."""
     raw = exc.strerror or type(exc).__name__ if isinstance(exc, OSError) else str(exc)
-    cleaned = raw.replace(str(workspace_root), "<workspace>")
+    root_str = str(workspace_root)
+    cleaned = re.sub(re.escape(root_str) + r"(?=$|[\\/'\"\s])", "<workspace>", raw)
     cleaned = re.sub(
         r"/(?:tmp|var|home|opt|srv|mnt|data|root|etc|usr|Users|private|run)/[^\s'\"]+",
         "<path>",
