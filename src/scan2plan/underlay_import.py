@@ -60,7 +60,10 @@ def _atomic_save_png(image: Image.Image, target_path: Path) -> None:
             delete=False,
         ) as fh:
             tmp_path = Path(fh.name)
-            image.save(fh, format="PNG")
+            safe_img = image
+            if image.mode not in ("1", "L", "LA", "I", "I;16", "P", "RGB", "RGBA"):
+                safe_img = image.convert("RGBA" if "A" in image.mode else "RGB")
+            safe_img.save(fh, format="PNG")
         tmp_path.replace(target_path)
         tmp_path = None
     finally:
@@ -166,6 +169,7 @@ def _render_pdf_with_pdftoppm(
             "-l",
             str(pdf_page),
             "-singlefile",
+            "--",
             str(source_path),
             str(prefix),
         ]
@@ -302,7 +306,7 @@ def _import_pdf(
     page_rotation = int(getattr(page, "rotation", 0) or 0) % 360
     if page_rotation in (90, 270):
         page_w_pt, page_h_pt = page_h_pt, page_w_pt
-    if page_w_pt <= 0.0 or page_h_pt <= 0.0:
+    if not (math.isfinite(page_w_pt) and math.isfinite(page_h_pt)) or page_w_pt <= 0.0 or page_h_pt <= 0.0:
         raise UnderlayImportError(
             f"Nieprawidłowe wymiary strony {pdf_page} PDF: {page_w_pt}x{page_h_pt} pt."
         )
@@ -315,7 +319,9 @@ def _import_pdf(
     out_render: str | None = None
 
     if render_png_path is not None:
-        est_px = int((page_w_pt / PT_PER_INCH) * pdf_dpi) * int((page_h_pt / PT_PER_INCH) * pdf_dpi)
+        est_px = math.ceil((page_w_pt / PT_PER_INCH) * pdf_dpi) * math.ceil(
+            (page_h_pt / PT_PER_INCH) * pdf_dpi
+        )
         if est_px > max_pixels:
             raise UnderlayImportError(
                 f"Render strony PDF przy {pdf_dpi:.0f} DPI (~{est_px} px) przekracza limit ({max_pixels} px)."

@@ -217,6 +217,15 @@ def _single_room_apartment_from_points(
             "Status „zatwierdzony” nie może zostać nadany podczas tworzenia nowego projektu. "
             "Zatwierdzenie wymaga osobnej, świadomej operacji użytkownika w edytorze."
         )
+    if source in (
+        MeasurementSource.CALCULATED,
+        MeasurementSource.AI_ESTIMATION,
+        MeasurementSource.VIDEO_ESTIMATION,
+        MeasurementSource.USER_STATEMENT,
+    ) and status in (VerificationStatus.MEASURED, VerificationStatus.CROSS_CHECKED):
+        raise ValueError(
+            f"Źródło '{source.value}' nie może mieć statusu '{status.value}'."
+        )
     effective_status = status
     vertices = tuple(
         Vertex(

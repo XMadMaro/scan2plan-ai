@@ -33,7 +33,7 @@ from scan2plan.models import (
     ValidationSeverity,
     VerificationStatus,
 )
-from scan2plan.validation import validate_apartment
+from scan2plan.validation import report_with_rejected_errors, validate_apartment
 
 DOSSIER_SCHEMA_VERSION: str = "1.0"
 DRAFT_DOCUMENT_NOTICE: str = DRAFT_NOTICE
@@ -416,7 +416,7 @@ def build_documentation_context(
     Raises:
         ExportBlockedError: when validation reports any ``ERROR`` issue.
     """
-    report = validate_apartment(apartment)
+    report = report_with_rejected_errors(validate_apartment(apartment))
     if not report.is_valid:
         raise ExportBlockedError(
             report,

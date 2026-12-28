@@ -11,6 +11,8 @@ from pydantic import ValidationError
 
 from scan2plan.calibration import (
     CALIBRATION_EPSILON,
+    UNTRUSTED_CALIBRATION_SOURCES,
+    UNTRUSTED_CALIBRATION_STATUSES,
     CalibrationError,
     _detect_anisotropy,
     _segment_direction_deg,
@@ -130,7 +132,16 @@ def _validate_openings(
 
         _check_uncertainty(op.uncertainty_m, op.id, "otworu", issues)
 
-        if op.status == VerificationStatus.ESTIMATED or op.source in ESTIMATED_SOURCES:
+        if op.status == VerificationStatus.REJECTED:
+            issues.append(
+                ValidationIssue(
+                    code="REJECTED_ELEMENT",
+                    severity=ValidationSeverity.WARNING,
+                    message=f"Otwór '{op.id}' ma status odrzucony ('rejected').",
+                    affected_element_id=op.id,
+                )
+            )
+        elif op.status == VerificationStatus.ESTIMATED or op.source in ESTIMATED_SOURCES:
             issues.append(
                 ValidationIssue(
                     code="ESTIMATED_MEASUREMENT",
@@ -312,6 +323,74 @@ def _validate_openings(
             for opp_room in seg_to_rooms.get(opp_seg_id, []):
                 if opp_room not in affected_rooms:
                     affected_rooms.append(opp_room)
+
+        # Also include opposite rooms touching the same zero-gap flush seam when walls=()
+        if shared_wall is None:
+            op_sv = vertices_by_id.get(seg.start_vertex_id)
+            op_ev = vertices_by_id.get(seg.end_vertex_id)
+            if op_sv is not None and op_ev is not None:
+                op_ax = op_ev.x - op_sv.x
+                op_ay = op_ev.y - op_sv.y
+                op_len2 = op_ax * op_ax + op_ay * op_ay
+                if op_len2 > LENGTH_EPSILON * LENGTH_EPSILON:
+                    op_len = math.sqrt(op_len2)
+                    ux, uy = op_ax / op_len, op_ay / op_len
+                    for other_room in apartment.rooms:
+                        if other_room in affected_rooms:
+                            continue
+                        rn = len(other_room.vertex_ids)
+                        for idx in range(rn):
+                            ov1 = vertices_by_id.get(other_room.vertex_ids[idx])
+                            ov2 = vertices_by_id.get(other_room.vertex_ids[(idx + 1) % rn])
+                            if ov1 is None or ov2 is None:
+                                continue
+                            # Check collinearity (perpendicular distance <= LENGTH_EPSILON) and positive overlap
+                            d1 = abs((ov1.x - op_sv.x) * uy - (ov1.y - op_sv.y) * ux)
+                            d2 = abs((ov2.x - op_sv.x) * uy - (ov2.y - op_sv.y) * ux)
+                            if d1 <= LENGTH_EPSILON and d2 <= LENGTH_EPSILON:
+                                t_a = (ov1.x - op_sv.x) * ux + (ov1.y - op_sv.y) * uy
+                                t_b = (ov2.x - op_sv.x) * ux + (ov2.y - op_sv.y) * uy
+                                if min(op_len, max(t_a, t_b)) - max(0.0, min(t_a, t_b)) > LENGTH_EPSILON:
+                                    affected_rooms.append(other_room)
+                                    break
+
+        affected_room_ids = {r.id for r in affected_rooms}
+        if affected_room_ids:
+            if len(set(op.connects_room_ids)) != len(op.connects_room_ids):
+                issues.append(
+                    ValidationIssue(
+                        code="OPENING_ROOM_MISMATCH",
+                        severity=ValidationSeverity.ERROR,
+                        message=f"Otwór '{op.id}' powtarza ten sam identyfikator pomieszczenia w 'connects_room_ids'.",
+                        affected_element_id=op.id,
+                    )
+                )
+            elif len(affected_room_ids) == 1 and op.connects_room_ids:
+                issues.append(
+                    ValidationIssue(
+                        code="OPENING_ROOM_MISMATCH",
+                        severity=ValidationSeverity.ERROR,
+                        message=(
+                            f"Otwór '{op.id}' na ścianie zewnętrznej jednego pomieszczenia "
+                            f"nie może deklarować połączenia w 'connects_room_ids'."
+                        ),
+                        affected_element_id=op.id,
+                    )
+                )
+            for conn_room_id in op.connects_room_ids:
+                if conn_room_id in rooms_by_id and conn_room_id not in affected_room_ids:
+                    issues.append(
+                        ValidationIssue(
+                            code="OPENING_ROOM_MISMATCH",
+                            severity=ValidationSeverity.ERROR,
+                            message=(
+                                f"Otwór '{op.id}' deklaruje połączenie z pomieszczeniem "
+                                f"'{conn_room_id}', które nie przylega do odcinka '{seg.id}' "
+                                f"ani powiązanej ściany."
+                            ),
+                            affected_element_id=op.id,
+                        )
+                    )
 
         # Check height against all affected rooms
         if op.height_m is not None and math.isfinite(op.height_m) and op.height_m > 0.0:
@@ -538,7 +617,16 @@ def _validate_walls(
                 )
             )
 
-        if wall.status == VerificationStatus.ESTIMATED or wall.source in ESTIMATED_SOURCES:
+        if wall.status == VerificationStatus.REJECTED:
+            issues.append(
+                ValidationIssue(
+                    code="REJECTED_ELEMENT",
+                    severity=ValidationSeverity.WARNING,
+                    message=f"Ściana '{wall.id}' ma status odrzucony ('rejected').",
+                    affected_element_id=wall.id,
+                )
+            )
+        elif wall.status == VerificationStatus.ESTIMATED or wall.source in ESTIMATED_SOURCES:
             issues.append(
                 ValidationIssue(
                     code="ESTIMATED_MEASUREMENT",
@@ -630,6 +718,45 @@ def _validate_walls(
 
         if not faces_ok:
             continue
+
+        for seg_id in wall.face_segment_ids:
+            face_seg = segments_by_id[seg_id]
+            if (
+                face_seg.structural_type != StructuralType.UNKNOWN
+                and wall.structural_type != StructuralType.UNKNOWN
+                and face_seg.structural_type != wall.structural_type
+            ):
+                issues.append(
+                    ValidationIssue(
+                        code="WALL_SEGMENT_CONTRADICTION",
+                        severity=ValidationSeverity.ERROR,
+                        message=(
+                            f"Sprzeczna funkcja konstrukcyjna między ścianą '{wall.id}' "
+                            f"('{wall.structural_type.value}') a jej licem '{seg_id}' "
+                            f"('{face_seg.structural_type.value}')."
+                        ),
+                        affected_element_id=wall.id,
+                    )
+                )
+            if (
+                face_seg.thickness_m is not None
+                and wall.thickness_m is not None
+                and math.isfinite(face_seg.thickness_m)
+                and math.isfinite(wall.thickness_m)
+                and abs(face_seg.thickness_m - wall.thickness_m) > LENGTH_EPSILON
+            ):
+                issues.append(
+                    ValidationIssue(
+                        code="WALL_SEGMENT_CONTRADICTION",
+                        severity=ValidationSeverity.ERROR,
+                        message=(
+                            f"Sprzeczna grubość między ścianą '{wall.id}' "
+                            f"({wall.thickness_m:.3f} m) a jej licem '{seg_id}' "
+                            f"({face_seg.thickness_m:.3f} m)."
+                        ),
+                        affected_element_id=wall.id,
+                    )
+                )
 
         # Shared 2-face wall must separate two distinct rooms
         if len(wall.face_segment_ids) == 2:
@@ -1173,16 +1300,68 @@ def _validate_underlay(
                 )
             )
 
-    if cal.status == VerificationStatus.CROSS_CHECKED and (
-        checks_tampered or not recomputed_all_within_tol or cal.anisotropy_suspected
+    if cal.status == VerificationStatus.REJECTED or cal.known_distance_status == VerificationStatus.REJECTED:
+        issues.append(
+            ValidationIssue(
+                code="REJECTED_ELEMENT",
+                severity=ValidationSeverity.WARNING,
+                message=f"Kalibracja podkładu '{underlay.id}' zawiera element ze statusem odrzuconym ('rejected').",
+                affected_element_id=underlay.id,
+            )
+        )
+
+    untrusted_check_found = False
+    for chk in cal.control_checks:
+        if chk.status == VerificationStatus.REJECTED:
+            untrusted_check_found = True
+            issues.append(
+                ValidationIssue(
+                    code="REJECTED_ELEMENT",
+                    severity=ValidationSeverity.WARNING,
+                    message=f"Pomiar kontrolny '{chk.measurement_id}' na podkładzie '{underlay.id}' ma status 'rejected'.",
+                    affected_element_id=underlay.id,
+                )
+            )
+        elif (
+            (cal.status == VerificationStatus.APPROVED and (chk.source is None or chk.status is None))
+            or (chk.source is not None and chk.source in UNTRUSTED_CALIBRATION_SOURCES)
+            or (chk.status is not None and chk.status in UNTRUSTED_CALIBRATION_STATUSES)
+        ):
+            untrusted_check_found = True
+
+    known_untrusted_cross = (
+        cal.known_distance_source in UNTRUSTED_CALIBRATION_SOURCES
+        or cal.known_distance_status
+        in (
+            VerificationStatus.REJECTED,
+            VerificationStatus.ESTIMATED,
+            VerificationStatus.UNKNOWN,
+        )
+    )
+    known_untrusted_approved = (
+        cal.known_distance_source in UNTRUSTED_CALIBRATION_SOURCES
+        or cal.known_distance_status in UNTRUSTED_CALIBRATION_STATUSES
+    )
+    known_untrusted = (
+        known_untrusted_approved
+        if cal.status == VerificationStatus.APPROVED
+        else known_untrusted_cross
+    )
+    if cal.status in (VerificationStatus.CROSS_CHECKED, VerificationStatus.APPROVED) and (
+        not cal.control_checks
+        or checks_tampered
+        or not recomputed_all_within_tol
+        or cal.anisotropy_suspected
+        or known_untrusted
+        or untrusted_check_found
     ):
         issues.append(
             ValidationIssue(
                 code="INVALID_CALIBRATION_STATUS",
                 severity=ValidationSeverity.ERROR,
                 message=(
-                    f"Kalibracja podkładu '{underlay.id}' nie może mieć statusu 'cross_checked' "
-                    f"bez spójnych pomiarów kontrolnych mieszczących się w tolerancji i bez podejrzenia anizotropii."
+                    f"Kalibracja podkładu '{underlay.id}' nie może mieć statusu '{cal.status.value}' "
+                    f"bez spójnych, wiarygodnych pomiarów kontrolnych w tolerancji i bez podejrzenia anizotropii."
                 ),
                 affected_element_id=underlay.id,
             )
@@ -1353,7 +1532,16 @@ def validate_apartment(apartment: Apartment) -> ValidationReport:
 
         _check_uncertainty(vertex.uncertainty_m, vertex.id, "narożnika", issues)
 
-        if vertex.status == VerificationStatus.ESTIMATED or vertex.source in ESTIMATED_SOURCES:
+        if vertex.status == VerificationStatus.REJECTED:
+            issues.append(
+                ValidationIssue(
+                    code="REJECTED_ELEMENT",
+                    severity=ValidationSeverity.WARNING,
+                    message=f"Narożnik '{vertex.id}' ma status odrzucony ('rejected').",
+                    affected_element_id=vertex.id,
+                )
+            )
+        elif vertex.status == VerificationStatus.ESTIMATED or vertex.source in ESTIMATED_SOURCES:
             issues.append(
                 ValidationIssue(
                     code="ESTIMATED_MEASUREMENT",
@@ -1451,7 +1639,16 @@ def validate_apartment(apartment: Apartment) -> ValidationReport:
                 )
             )
 
-        if seg.status == VerificationStatus.ESTIMATED or (
+        if seg.status == VerificationStatus.REJECTED:
+            issues.append(
+                ValidationIssue(
+                    code="REJECTED_ELEMENT",
+                    severity=ValidationSeverity.WARNING,
+                    message=f"Odcinek '{seg.id}' ma status odrzucony ('rejected').",
+                    affected_element_id=seg.id,
+                )
+            )
+        elif seg.status == VerificationStatus.ESTIMATED or (
             seg.source is not None and seg.source in ESTIMATED_SOURCES
         ):
             issues.append(
@@ -1477,6 +1674,33 @@ def validate_apartment(apartment: Apartment) -> ValidationReport:
         start_v = vertices_by_id.get(seg.start_vertex_id)
         end_v = vertices_by_id.get(seg.end_vertex_id)
         missing_endpoint = False
+
+        if (
+            seg.source is None
+            and seg.status
+            in (
+                VerificationStatus.MEASURED,
+                VerificationStatus.CROSS_CHECKED,
+                VerificationStatus.APPROVED,
+            )
+            and (
+                start_v is None
+                or end_v is None
+                or start_v.source in UNTRUSTED_CALIBRATION_SOURCES
+                or end_v.source in UNTRUSTED_CALIBRATION_SOURCES
+            )
+        ):
+            issues.append(
+                ValidationIssue(
+                    code="MISSING_MEASUREMENT_SOURCE",
+                    severity=ValidationSeverity.ERROR,
+                    message=(
+                        f"Odcinek '{seg.id}' ma status '{seg.status.value}' bez jawnego źródła "
+                        f"pomiaru (source=null) i nie dziedziczy wiarygodnego źródła z narożników."
+                    ),
+                    affected_element_id=seg.id,
+                )
+            )
 
         if start_v is None:
             missing_endpoint = True
@@ -1597,6 +1821,16 @@ def validate_apartment(apartment: Apartment) -> ValidationReport:
 
         _check_uncertainty(room.height_uncertainty_m, room.id, "wysokości pomieszczenia", issues)
 
+        if room.height_status == VerificationStatus.REJECTED:
+            issues.append(
+                ValidationIssue(
+                    code="REJECTED_ELEMENT",
+                    severity=ValidationSeverity.WARNING,
+                    message=f"Wysokość pomieszczenia '{room.id}' ma status odrzucony ('rejected').",
+                    affected_element_id=room.id,
+                )
+            )
+
         if room.height_m is None:
             issues.append(
                 ValidationIssue(
@@ -1622,6 +1856,18 @@ def validate_apartment(apartment: Apartment) -> ValidationReport:
                 )
             )
         else:
+            if room.height_source is None:
+                issues.append(
+                    ValidationIssue(
+                        code="MISSING_MEASUREMENT_SOURCE",
+                        severity=ValidationSeverity.ERROR,
+                        message=(
+                            f"Pomieszczenie '{room.id}' posiada podaną wysokość ({room.height_m:.2f} m), "
+                            f"ale brakuje źródła pomiaru (height_source=null)."
+                        ),
+                        affected_element_id=room.id,
+                    )
+                )
             if room.height_status == VerificationStatus.ESTIMATED or (
                 room.height_source is not None and room.height_source in ESTIMATED_SOURCES
             ):
@@ -1797,6 +2043,27 @@ def validate_apartment(apartment: Apartment) -> ValidationReport:
         issues=issues,
         project_id=apartment.project_id,
         schema_version=apartment.schema_version,
+    )
+
+
+def report_with_rejected_errors(report: ValidationReport) -> ValidationReport:
+    """Promote ``REJECTED_ELEMENT`` warnings to ``ERROR`` for export and diff gates.
+
+    Keeps ``REJECTED`` markable in the editor (and AI proposals) without losing history,
+    while strictly blocking deliverables and state diffs containing rejected measurements.
+    """
+    if not any(i.code == "REJECTED_ELEMENT" and i.severity != ValidationSeverity.ERROR for i in report.issues):
+        return report
+    promoted = [
+        i.model_copy(update={"severity": ValidationSeverity.ERROR})
+        if i.code == "REJECTED_ELEMENT"
+        else i
+        for i in report.issues
+    ]
+    return ValidationReport.from_issues(
+        issues=promoted,
+        project_id=report.project_id,
+        schema_version=report.schema_version,
     )
 
 

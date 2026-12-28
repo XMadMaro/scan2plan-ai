@@ -4,8 +4,14 @@ import type {
   AiProposeResponse,
   ApiErrorEnvelope,
   ApplyResponse,
+  BuildingCreate,
+  BuildingRecord,
+  BuildingUpdate,
   CalibrateUnderlayRequest,
   CalibrateUnderlayResponse,
+  CatalogBackupPayload,
+  CatalogDeleteResponse,
+  CatalogStats,
   ChangeLogResponse,
   CloneStateRequest,
   CloneStateResponse,
@@ -15,6 +21,7 @@ import type {
   DiffCompareRequest,
   DiffCompareResponse,
   DiffExportRequest,
+  DocumentCategory,
   DossierMetadata,
   DossierResponse,
   DraftApartmentPreviewResponse,
@@ -23,26 +30,40 @@ import type {
   EditImpactPreview,
   EditOperation,
   ExportDocsRequest,
+  FetchOrthophotoRequest,
+  FetchUldkRequest,
   FieldNoteTranscript,
   HealthResponse,
   HistoryTransitionResponse,
+  ImportContextRequest,
   ImportRecordingRequest,
   ImportRecordingResponse,
   ImportUnderlayRequest,
   ImportUnderlayResponse,
+  InventoryFileIndex,
+  OwnerKind,
+  PhotoIndexRecord,
   PhotoListResponse,
   ProjectListResponse,
+  PropertyDocumentRecord,
   ProposalAssessment,
   RecordingListResponse,
   RoomMeasurementInput,
   SaveResponse,
   SceneDTO,
+  SearchResponse,
+  SearchResultKind,
   SessionResponse,
+  SiteContextRecord,
   TranscribeRequest,
   TranscribeResponse,
   TranscriptListResponse,
   UnderlayListResponse,
+  UnitCreate,
+  UnitRecord,
+  UnitUpdate,
   UpdatePhotoRequest,
+  UploadDocumentRequest,
   UploadPhotoRequest,
   UploadPhotoResponse,
   ValidationReport,
@@ -85,7 +106,7 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
 async function requestJson<T>(
   path: string,
   options: {
-    method?: "GET" | "POST" | "PUT" | "DELETE";
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     body?: unknown;
     signal?: AbortSignal;
   } = {},
@@ -128,6 +149,67 @@ async function requestJson<T>(
   return (await res.json()) as T;
 }
 
+function stripControlChars(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) out += value[i];
+  }
+  return out;
+}
+
+function parseDispositionFilename(disposition: string, fallbackFilename: string): string {
+  const starMatch = disposition.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+  if (starMatch?.[1]) {
+    try {
+      const decoded = stripControlChars(decodeURIComponent(starMatch[1].trim()));
+      const leaf = (decoded.split(/[\\/]/).pop() ?? "").trim();
+      if (leaf && leaf !== "." && leaf !== "..") {
+        return leaf;
+      }
+    } catch {
+      // Fall back to ASCII filename
+    }
+  }
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const rawName = stripControlChars(match?.[1] ?? fallbackFilename);
+  const candidate = (rawName.split(/[\\/]/).pop() ?? "").trim();
+  return !candidate || candidate === "." || candidate === ".." ? fallbackFilename : candidate;
+}
+
+async function downloadGetBlob(
+  url: string,
+  fallbackFilename: string,
+): Promise<{ blob: Blob; filename: string; contentType: string }> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "GET",
+      headers: {
+        "X-Scan2Plan-Client": SCAN2PLAN_CLIENT_HEADER,
+      },
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      "NETWORK_ERROR",
+      "Brak połączenia z lokalnym serwerem Scan2Plan AI podczas pobierania pliku.",
+    );
+  }
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const filename = parseDispositionFilename(
+    res.headers.get("content-disposition") ?? "",
+    fallbackFilename,
+  );
+  return {
+    blob: await res.blob(),
+    filename,
+    contentType: res.headers.get("content-type") ?? "application/octet-stream",
+  };
+}
+
 async function downloadPostBlob(
   url: string,
   body: unknown,
@@ -153,12 +235,10 @@ async function downloadPostBlob(
   if (!res.ok) {
     throw await parseErrorResponse(res);
   }
-  const disposition = res.headers.get("content-disposition") ?? "";
-  const match = disposition.match(/filename="?([^";]+)"?/i);
-  const rawName = match?.[1] ?? fallbackFilename;
-  const candidate = (rawName.split(/[\\/]/).pop() ?? "").trim();
-  const filename =
-    !candidate || candidate === "." || candidate === ".." ? fallbackFilename : candidate;
+  const filename = parseDispositionFilename(
+    res.headers.get("content-disposition") ?? "",
+    fallbackFilename,
+  );
   return {
     blob: await res.blob(),
     filename,
@@ -437,7 +517,188 @@ export const scan2planApi = {
     const suffix = params.format === "report_pdf" ? "_raport_roznic" : "_roznice";
     return downloadPostBlob("/api/diff/export", params, `scan2plan${suffix}.${ext}`);
   },
+
+  // ---- Local Property Catalog (v0.8 – TASK 008D) -------------------------
+
+  catalogStats: (signal?: AbortSignal) =>
+    requestJson<CatalogStats>("/api/catalog/stats", { signal }),
+
+  catalogReindex: () =>
+    requestJson<CatalogStats>("/api/catalog/reindex", { method: "POST", body: {} }),
+
+  catalogSearch: (
+    query: string,
+    opts?: { kind?: SearchResultKind | null; limit?: number },
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams();
+    params.set("q", query);
+    if (opts?.kind) params.set("kind", opts.kind);
+    if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
+    return requestJson<SearchResponse>(`/api/catalog/search?${params.toString()}`, { signal });
+  },
+
+  catalogExportBackup: () =>
+    downloadGetBlob("/api/catalog/backup", "scan2plan_catalog_backup.json"),
+
+  catalogImportBackup: (payload: CatalogBackupPayload, overwriteExisting = false) =>
+    requestJson<CatalogStats>("/api/catalog/backup/import", {
+      method: "POST",
+      body: { payload, overwrite_existing: overwriteExisting },
+    }),
+
+  catalogListBuildings: (signal?: AbortSignal) =>
+    requestJson<BuildingRecord[]>("/api/catalog/buildings", { signal }),
+
+  catalogCreateBuilding: (payload: BuildingCreate) =>
+    requestJson<BuildingRecord>("/api/catalog/buildings", { method: "POST", body: payload }),
+
+  catalogUpdateBuilding: (buildingId: string, payload: BuildingUpdate) =>
+    requestJson<BuildingRecord>(
+      `/api/catalog/buildings/${encodeURIComponent(buildingId)}`,
+      { method: "PATCH", body: payload },
+    ),
+
+  catalogDeleteBuilding: (buildingId: string, force = false) =>
+    requestJson<CatalogDeleteResponse>(
+      `/api/catalog/buildings/${encodeURIComponent(buildingId)}?force=${force ? "true" : "false"}`,
+      { method: "DELETE" },
+    ),
+
+  catalogListUnits: (buildingId?: string | null, signal?: AbortSignal) => {
+    const qs = buildingId ? `?building_id=${encodeURIComponent(buildingId)}` : "";
+    return requestJson<UnitRecord[]>(`/api/catalog/units${qs}`, { signal });
+  },
+
+  catalogCreateUnit: (payload: UnitCreate) =>
+    requestJson<UnitRecord>("/api/catalog/units", { method: "POST", body: payload }),
+
+  catalogUpdateUnit: (unitId: string, payload: UnitUpdate) =>
+    requestJson<UnitRecord>(`/api/catalog/units/${encodeURIComponent(unitId)}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+
+  catalogDeleteUnit: (unitId: string, force = false) =>
+    requestJson<CatalogDeleteResponse>(
+      `/api/catalog/units/${encodeURIComponent(unitId)}?force=${force ? "true" : "false"}`,
+      { method: "DELETE" },
+    ),
+
+  catalogListInventoryFiles: (unitId?: string | null, signal?: AbortSignal) => {
+    const qs = unitId ? `?unit_id=${encodeURIComponent(unitId)}` : "";
+    return requestJson<InventoryFileIndex[]>(`/api/catalog/inventory-files${qs}`, { signal });
+  },
+
+  catalogLinkInventoryFile: (relativePath: string, unitId: string) =>
+    requestJson<{ linked: boolean; relative_path: string; unit_id: string }>(
+      "/api/catalog/inventory-files/link",
+      { method: "POST", body: { relative_path: relativePath, unit_id: unitId } },
+    ),
+
+  catalogUnlinkInventoryFile: (relativePath: string) =>
+    requestJson<{ unlinked: boolean; relative_path: string }>(
+      "/api/catalog/inventory-files/unlink",
+      { method: "POST", body: { relative_path: relativePath } },
+    ),
+
+  catalogListPhotos: (unitId?: string | null, signal?: AbortSignal) => {
+    const qs = unitId ? `?unit_id=${encodeURIComponent(unitId)}` : "";
+    return requestJson<PhotoIndexRecord[]>(`/api/catalog/photos${qs}`, { signal });
+  },
+
+  catalogListDocuments: (
+    opts?: { ownerKind?: OwnerKind | null; ownerId?: string | null; category?: DocumentCategory | null },
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams();
+    if (opts?.ownerKind) params.set("owner_kind", opts.ownerKind);
+    if (opts?.ownerId) params.set("owner_id", opts.ownerId);
+    if (opts?.category) params.set("category", opts.category);
+    const qs = params.toString();
+    return requestJson<PropertyDocumentRecord[]>(`/api/catalog/documents${qs ? `?${qs}` : ""}`, {
+      signal,
+    });
+  },
+
+  catalogUploadDocument: (payload: UploadDocumentRequest) =>
+    requestJson<PropertyDocumentRecord>("/api/catalog/documents", {
+      method: "POST",
+      body: payload,
+    }),
+
+  catalogDeleteDocument: (documentId: string) =>
+    requestJson<CatalogDeleteResponse>(
+      `/api/catalog/documents/${encodeURIComponent(documentId)}`,
+      { method: "DELETE" },
+    ),
+
+  catalogDocumentFileUrl: (documentId: string) =>
+    `/api/catalog/documents/${encodeURIComponent(documentId)}/file`,
+
+  catalogListContexts: (
+    opts?: { ownerKind?: OwnerKind | null; ownerId?: string | null },
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams();
+    if (opts?.ownerKind) params.set("owner_kind", opts.ownerKind);
+    if (opts?.ownerId) params.set("owner_id", opts.ownerId);
+    const qs = params.toString();
+    return requestJson<SiteContextRecord[]>(`/api/catalog/contexts${qs ? `?${qs}` : ""}`, {
+      signal,
+    });
+  },
+
+  catalogImportContext: (payload: ImportContextRequest) =>
+    requestJson<SiteContextRecord>("/api/catalog/contexts/import", {
+      method: "POST",
+      body: payload,
+    }),
+
+  catalogFetchUldk: (payload: FetchUldkRequest) =>
+    requestJson<SiteContextRecord>("/api/catalog/contexts/fetch-uldk", {
+      method: "POST",
+      body: payload,
+    }),
+
+  catalogFetchOrthophoto: (payload: FetchOrthophotoRequest) =>
+    requestJson<SiteContextRecord>("/api/catalog/contexts/fetch-orthophoto", {
+      method: "POST",
+      body: payload,
+    }),
+
+  catalogUpdateContextNorthAngle: (contextId: string, northAngleDeg: number | null) =>
+    requestJson<SiteContextRecord>(
+      `/api/catalog/contexts/${encodeURIComponent(contextId)}/north-angle`,
+      { method: "PATCH", body: { north_angle_deg: northAngleDeg } },
+    ),
+
+  catalogDeleteContext: (contextId: string) =>
+    requestJson<CatalogDeleteResponse>(
+      `/api/catalog/contexts/${encodeURIComponent(contextId)}`,
+      { method: "DELETE" },
+    ),
+
+  catalogContextAssetUrl: (contextId: string) =>
+    `/api/catalog/contexts/${encodeURIComponent(contextId)}/asset`,
 };
+
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const idx = result.indexOf(",");
+      if (idx < 0) {
+        reject(new Error("Nie udało się zakodować wybranego pliku (brak nagłówka base64)."));
+        return;
+      }
+      resolve(result.slice(idx + 1));
+    };
+    reader.onerror = () => reject(new Error("Nie udało się odczytać wybranego pliku."));
+    reader.readAsDataURL(file);
+  });
+}
 
 export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);

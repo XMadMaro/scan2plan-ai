@@ -12,6 +12,7 @@ Security guarantees:
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -20,8 +21,15 @@ import re
 import stat
 import tempfile
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timezone
 from pathlib import Path
+
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    _fcntl = None  # type: ignore[assignment]
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -60,6 +68,12 @@ MAX_RECORDING_UPLOAD_BYTES: int = 50 * 1024 * 1024  # 50 MB safety guard for JSO
 MAX_TRANSCRIPT_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
 MAX_DOSSIER_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
 MAX_CHANGE_LOG_JSON_BYTES: int = 10 * 1024 * 1024  # 10 MB safety guard
+MAX_DOCUMENT_FILE_BYTES: int = 25 * 1024 * 1024  # 25 MB safety guard
+MAX_CONTEXT_ASSET_BYTES: int = 10 * 1024 * 1024  # 10 MB safety guard
+_WINDOWS_RESERVED_STEMS = frozenset(
+    {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+)
+_SAFE_ENTITY_SEG_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z")
 ALLOWED_UNDERLAY_EXTENSIONS: frozenset[str] = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".dxf"})
 ALLOWED_RECORDING_EXTENSIONS: frozenset[str] = frozenset(
     {".m4a", ".mp3", ".wav", ".ogg", ".opus", ".flac", ".aac", ".amr", ".webm", ".mp4", ".mov", ".mkv", ".3gp"}
@@ -68,7 +82,9 @@ _SAFE_UNDERLAY_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _SAFE_TRANSCRIPT_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SAFE_SNAPSHOT_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z")
 _IGNORED_DIR_NAMES = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"})
-_PROJECT_LIST_EXCLUDED_DIRS = frozenset({"history", "snapshots", "dossiers", "transcripts"})
+_PROJECT_LIST_EXCLUDED_DIRS = frozenset(
+    {"history", "snapshots", "dossiers", "transcripts", "catalog", "documents", "context", ".locks"}
+)
 _EXTERNAL_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://|^(?:data|javascript|file):", re.IGNORECASE)
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
@@ -548,7 +564,7 @@ class WorkspaceStore:
             for dname in sorted(dirnames):
                 if dname in _IGNORED_DIR_NAMES or dname.startswith("."):
                     continue
-                if current_dir == self._root and dname in _PROJECT_LIST_EXCLUDED_DIRS:
+                if current_dir == self._root and dname.lower() in _PROJECT_LIST_EXCLUDED_DIRS:
                     continue
                 sub = current_dir / dname
                 if sub.is_symlink():
@@ -569,16 +585,88 @@ class WorkspaceStore:
         results.sort(key=lambda item: item.relative_path)
         return results
 
+    def _read_regular_file_bounded(self, path: Path, max_bytes: int, label: str) -> bytes:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            fd = os.open(path, flags)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise WorkspaceSecurityError(
+                    "SYMLINK_ESCAPE",
+                    f"Odczyt {label} przez link symboliczny jest zabroniony.",
+                ) from exc
+            raise
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise WorkspaceSecurityError(
+                    "INVALID_FILE_TYPE",
+                    f"Ścieżka {label} nie wskazuje na zwykły plik.",
+                )
+            if st.st_size > max_bytes:
+                raise WorkspaceSecurityError(
+                    "FILE_TOO_LARGE",
+                    f"Plik {label} przekracza dopuszczalny limit rozmiaru ({max_bytes} B).",
+                )
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise WorkspaceSecurityError(
+                        "FILE_TOO_LARGE",
+                        f"Plik {label} przekracza dopuszczalny limit rozmiaru ({max_bytes} B).",
+                    )
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            os.close(fd)
+
+    @contextmanager
+    def _file_lock(self, lock_key: str) -> Iterator[None]:
+        if _fcntl is None:
+            yield
+            return
+        lock_dir = self._root / ".locks"
+        if lock_dir.is_symlink() or (lock_dir.exists() and not lock_dir.is_dir()):
+            raise WorkspaceSecurityError(
+                "SYMLINK_ESCAPE", "Katalog blokad '.locks' nie jest zwykłym katalogiem."
+            )
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        _check_no_symlink_escape(self._root, lock_dir, forbid_final_symlink=True)
+        digest = hashlib.sha256(lock_key.encode("utf-8")).hexdigest()[:24]
+        lock_path = lock_dir / f"{digest}.lock"
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise WorkspaceSecurityError(
+                    "SYMLINK_ESCAPE", "Plik blokady nie może być linkiem symbolicznym."
+                ) from exc
+            raise
+        try:
+            _fcntl.flock(fd, _fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                _fcntl.flock(fd, _fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
     def read_apartment(self, rel_path: str) -> tuple[Path, Apartment, str]:
         """Read and parse an Apartment JSON file strictly inside the workspace."""
         resolved = self.resolve_workspace_path(rel_path, require_json=True, must_exist=True)
-        st = resolved.stat()
-        if st.st_size > MAX_PROJECT_JSON_BYTES:
-            raise WorkspaceSecurityError(
-                "FILE_TOO_LARGE",
-                f"Plik projektu przekracza dopuszczalny limit rozmiaru ({MAX_PROJECT_JSON_BYTES} B).",
-            )
-        raw_bytes = resolved.read_bytes()
+        try:
+            raw_bytes = self._read_regular_file_bounded(resolved, MAX_PROJECT_JSON_BYTES, "projektu")
+        except FileNotFoundError as exc:
+            raise WorkspaceNotFoundError(
+                f"Nie znaleziono pliku projektu '{rel_path}' w przestrzeni roboczej."
+            ) from exc
+        except OSError as exc:
+            raise WorkspaceError("IO_ERROR", "Nie udało się odczytać pliku projektu.") from exc
         sha256 = hashlib.sha256(raw_bytes).hexdigest()
         try:
             text = raw_bytes.decode("utf-8")
@@ -608,6 +696,7 @@ class WorkspaceStore:
         create_only: bool = False,
         allow_overwrite: bool = False,
         force_external_conflict: bool = False,
+        _allow_reserved_dir: bool = False,
     ) -> tuple[Path, str]:
         """Atomically write an Apartment JSON file inside the workspace with overwrite & conflict guards."""
         target = self.resolve_workspace_path(
@@ -616,6 +705,12 @@ class WorkspaceStore:
             must_exist=False,
             forbid_final_symlink=True,
         )
+        top_dir = self.to_relative_posix(target).split("/", 1)[0]
+        if not _allow_reserved_dir and top_dir.lower() in _PROJECT_LIST_EXCLUDED_DIRS:
+            raise WorkspaceSecurityError(
+                "RESERVED_DIRECTORY",
+                f"Nie można zapisać projektu w zastrzeżonym katalogu pomocniczym '{top_dir}'.",
+            )
 
         # Verify parent path components are not existing regular files
         rel_parent_parts = target.parent.relative_to(self._root).parts
@@ -1097,14 +1192,12 @@ class WorkspaceStore:
         """Read a transcript, including one corrected by hand."""
         path = self.resolve_workspace_path(rel_path, require_json=True, must_exist=True)
         try:
-            st = path.stat()
-            if st.st_size == 0:
+            raw = self._read_regular_file_bounded(path, MAX_TRANSCRIPT_JSON_BYTES, "transkrypcji")
+            if len(raw) == 0:
                 raise TranscriptWriteInProgressError(
                     "Transkrypcja jest właśnie zapisywana. Spróbuj ponownie za chwilę."
                 )
-            if st.st_size > MAX_TRANSCRIPT_JSON_BYTES:
-                raise WorkspaceSecurityError("FILE_TOO_LARGE", "Plik transkrypcji jest zbyt duży.")
-            return FieldNoteTranscript.model_validate_json(path.read_bytes())
+            return FieldNoteTranscript.model_validate_json(raw)
         except FileNotFoundError as exc:
             raise WorkspaceNotFoundError(
                 f"Nie znaleziono pliku transkrypcji '{rel_path}' w katalogu roboczym."
@@ -1123,23 +1216,24 @@ class WorkspaceStore:
             raise WorkspaceNotFoundError(
                 f"Nie znaleziono transkrypcji '{transcript_id}' w katalogu roboczym."
             )
-        existing = self.read_transcript(self.to_relative_posix(target))
-        if existing.transcript_id != transcript_id:
-            raise WorkspaceError(
-                "INVALID_TRANSCRIPT_JSON",
-                "Identyfikator wewnątrz pliku transkrypcji nie zgadza się z nazwą pliku.",
-            )
-        try:
-            updated = FieldNoteTranscript.model_validate({**existing.model_dump(), "text": new_text})
-        except ValidationError as exc:
-            raise WorkspaceError(
-                "INVALID_TRANSCRIPT_TEXT",
-                "Treść transkrypcji jest pusta, zbyt długa lub niepoprawna.",
-            ) from exc
-        payload_bytes = (updated.model_dump_json(indent=2) + "\n").encode("utf-8")
-        _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
-        _write_atomic(target, payload_bytes, "Nie udało się zapisać poprawionej transkrypcji.")
-        return target, updated
+        with self._file_lock(f"transcript:{transcript_id}"):
+            existing = self.read_transcript(self.to_relative_posix(target))
+            if existing.transcript_id != transcript_id:
+                raise WorkspaceError(
+                    "INVALID_TRANSCRIPT_JSON",
+                    "Identyfikator wewnątrz pliku transkrypcji nie zgadza się z nazwą pliku.",
+                )
+            try:
+                updated = FieldNoteTranscript.model_validate({**existing.model_dump(), "text": new_text})
+            except ValidationError as exc:
+                raise WorkspaceError(
+                    "INVALID_TRANSCRIPT_TEXT",
+                    "Treść transkrypcji jest pusta, zbyt długa lub niepoprawna.",
+                ) from exc
+            payload_bytes = (updated.model_dump_json(indent=2) + "\n").encode("utf-8")
+            _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+            _write_atomic(target, payload_bytes, "Nie udało się zapisać poprawionej transkrypcji.")
+            return target, updated
 
     # -----------------------------------------------------------------------
     # Documentation dossiers & photo cleanup (v0.6 – TASK 006C)
@@ -1159,12 +1253,10 @@ class WorkspaceStore:
         if not target.exists():
             return None
         try:
-            st = target.stat()
-            if st.st_size == 0:
+            raw = self._read_regular_file_bounded(target, MAX_DOSSIER_JSON_BYTES, "dossier")
+            if len(raw) == 0:
                 return None
-            if st.st_size > MAX_DOSSIER_JSON_BYTES:
-                raise WorkspaceSecurityError("FILE_TOO_LARGE", "Plik dossier jest zbyt duży.")
-            dossier = DocumentationDossier.model_validate_json(target.read_bytes())
+            dossier = DocumentationDossier.model_validate_json(raw)
         except FileNotFoundError:
             return None
         except OSError as exc:
@@ -1336,16 +1428,10 @@ class WorkspaceStore:
         if not target.exists():
             return None
         try:
-            st = target.stat()
-            if not stat.S_ISREG(st.st_mode):
-                raise WorkspaceSecurityError(
-                    "INVALID_FILE_TYPE", "Plik dziennika zmian nie jest zwykłym plikiem JSON."
-                )
-            if st.st_size == 0:
+            raw = self._read_regular_file_bounded(target, MAX_CHANGE_LOG_JSON_BYTES, "dziennika zmian")
+            if len(raw) == 0:
                 return None
-            if st.st_size > MAX_CHANGE_LOG_JSON_BYTES:
-                raise WorkspaceSecurityError("FILE_TOO_LARGE", "Plik dziennika zmian jest zbyt duży.")
-            log = ProjectChangeLog.model_validate_json(target.read_bytes())
+            log = ProjectChangeLog.model_validate_json(raw)
         except FileNotFoundError:
             return None
         except OSError as exc:
@@ -1548,6 +1634,7 @@ class WorkspaceStore:
             apartment,
             create_only=True,
             allow_overwrite=False,
+            _allow_reserved_dir=True,
         )
         try:
             st = saved_path.stat()
@@ -1673,7 +1760,7 @@ class WorkspaceStore:
                 "CLONE_SELF_FORBIDDEN",
                 "Nie można sklonować projektu na tę samą ścieżkę docelową.",
             )
-        if tgt_norm.split("/", 1)[0] in _PROJECT_LIST_EXCLUDED_DIRS:
+        if tgt_norm.split("/", 1)[0].lower() in _PROJECT_LIST_EXCLUDED_DIRS:
             raise WorkspaceSecurityError(
                 "RESERVED_DIRECTORY",
                 f"Nie można zapisać projektu w zastrzeżonym katalogu pomocniczym '{tgt_norm.split('/', 1)[0]}'.",
@@ -1707,6 +1794,24 @@ class WorkspaceStore:
             note=note,
         )
         existing_dest_log = self.read_change_log(tgt_norm) if overwrite else None
+        if overwrite and tgt_resolved.exists():
+            try:
+                _, existing_dest_apt, _ = self.read_apartment(tgt_norm)
+            except WorkspaceNotFoundError:
+                existing_dest_apt = None
+            if existing_dest_apt is not None and existing_dest_apt.project_id != cloned.project_id:
+                raise WorkspaceConflictError(
+                    "CLONE_TARGET_PROJECT_MISMATCH",
+                    f"Plik docelowy '{tgt_norm}' należy do innego projektu "
+                    f"('{existing_dest_apt.project_id}' != '{cloned.project_id}'). "
+                    f"Wybierz inną ścieżkę docelową.",
+                )
+        if existing_dest_log is not None and existing_dest_log.project_id != cloned.project_id:
+            raise WorkspaceConflictError(
+                "CLONE_TARGET_PROJECT_MISMATCH",
+                f"Dziennik zmian pliku '{tgt_norm}' należy do innego projektu "
+                f"('{existing_dest_log.project_id}' != '{cloned.project_id}').",
+            )
         if existing_dest_log is not None and existing_dest_log.project_id == cloned.project_id:
             log = ProjectChangeLog.model_validate(
                 {**existing_dest_log.model_dump(mode="python"), "state": cloned.state, "lineage": lineage}
@@ -1758,3 +1863,190 @@ class WorkspaceStore:
                     pass
             raise
         return saved_path, cloned, disk_sha, log
+
+    # -----------------------------------------------------------------------
+    # Property catalog, documents & site-context storage (v0.8 – TASK 008B)
+    # -----------------------------------------------------------------------
+
+    def _validate_sidecar_filename(self, filename: str) -> str:
+        if not filename or not filename.strip():
+            raise WorkspaceSecurityError("INVALID_FILENAME", "Nazwa pliku nie może być pusta.")
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch in ':*?"<>|' for ch in filename):
+            raise WorkspaceSecurityError("INVALID_FILENAME", "Nazwa pliku zawiera niedozwolone znaki.")
+        if "/" in filename or "\\" in filename or filename in (".", "..") or filename.endswith((" ", ".")):
+            raise WorkspaceSecurityError("INVALID_FILENAME", "Nieprawidłowa nazwa pliku w katalogu pomocniczym.")
+        stem = filename.split(".", 1)[0].strip().upper()
+        if stem in _WINDOWS_RESERVED_STEMS:
+            raise WorkspaceSecurityError(
+                "RESERVED_FILENAME",
+                f"Nazwa pliku '{filename}' jest zastrzeżona przez system operacyjny.",
+            )
+        return filename
+
+    def _validate_strict_sidecar_rel_path(self, rel_path: str, expected_root: str, exact_depth: int) -> list[str]:
+        if not rel_path or rel_path != rel_path.strip() or "\\" in rel_path:
+            raise WorkspaceSecurityError("INVALID_PATH", "Nieprawidłowa ścieżka w katalogu pomocniczym.")
+        if rel_path.startswith("/") or rel_path.endswith("/"):
+            raise WorkspaceSecurityError("INVALID_PATH", "Nieprawidłowa ścieżka w katalogu pomocniczym.")
+        parts = rel_path.split("/")
+        if len(parts) != exact_depth or parts[0] != expected_root or any(p in ("", ".", "..") for p in parts):
+            raise WorkspaceSecurityError("INVALID_PATH", "Nieprawidłowa ścieżka w katalogu pomocniczym.")
+        return parts
+
+    def _validate_entity_segment(self, value: str, label: str) -> str:
+        if not _SAFE_ENTITY_SEG_RE.fullmatch(value):
+            raise WorkspaceSecurityError(
+                "INVALID_ENTITY_ID",
+                f"Nieprawidłowy identyfikator {label}: '{value}'.",
+            )
+        return value
+
+    def catalog_db_path(self) -> Path:
+        """Return symlink-safe path ``workspace/catalog/scan2plan.sqlite3``."""
+        cat_dir = self._ensure_safe_sidecar_dir("catalog")
+        db_path = cat_dir / "scan2plan.sqlite3"
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            candidate = cat_dir / f"scan2plan.sqlite3{suffix}"
+            if candidate.is_symlink():
+                raise WorkspaceSecurityError(
+                    "SYMLINK_ESCAPE",
+                    f"Plik bazy katalogu '{candidate.name}' nie może być linkiem symbolicznym.",
+                )
+            if candidate.exists() and not candidate.is_file():
+                raise WorkspaceSecurityError(
+                    "INVALID_FILE_TYPE",
+                    f"Ścieżka bazy katalogu '{candidate.name}' nie wskazuje na zwykły plik.",
+                )
+        return db_path
+
+    def save_document_bytes_tracked(
+        self,
+        owner_kind: str,
+        owner_id: str,
+        filename: str,
+        data: bytes,
+    ) -> tuple[str, Path, str, bool]:
+        """Atomically persist a document, returning ``(rel, abs_path, sha256, created_new)``.
+
+        Never overwrites an existing document with different bytes; returns ``created_new=False``
+        when the exact same path already exists so callers avoid deleting pre-existing files on 409.
+        """
+        if owner_kind not in ("building", "unit"):
+            raise WorkspaceError("INVALID_OWNER_KIND", f"Nieprawidłowy typ właściciela: '{owner_kind}'.")
+        safe_id = self._validate_entity_segment(owner_id, "właściciela dokumentu")
+        safe_name = self._validate_sidecar_filename(filename)
+        if not data:
+            raise WorkspaceError("EMPTY_FILE", "Przesyłany plik dokumentu jest pusty.")
+        if len(data) > MAX_DOCUMENT_FILE_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Plik dokumentu przekracza limit rozmiaru ({MAX_DOCUMENT_FILE_BYTES} B).",
+            )
+        ext = Path(safe_name).suffix.lower()
+        sha = hashlib.sha256(data).hexdigest()
+        stored_name = f"{sha[:16]}_{re.sub(r'[^A-Za-z0-9._-]+', '_', safe_name).strip('._-')[:80] or 'dok'}"
+        if ext and not stored_name.lower().endswith(ext):
+            stored_name = f"{stored_name}{ext}"
+        stored_name = self._validate_sidecar_filename(stored_name)
+        target_dir = self._ensure_safe_sidecar_dir("documents", owner_kind, safe_id)
+        target = target_dir / stored_name
+        if target.is_symlink():
+            raise WorkspaceSecurityError("SYMLINK_ESCAPE", "Zapis dokumentu przez link symboliczny jest zabroniony.")
+        if target.exists():
+            if not target.is_file():
+                raise WorkspaceSecurityError("INVALID_FILE_TYPE", "Ścieżka docelowa dokumentu nie jest zwykłym plikiem.")
+            existing_sha = hashlib.sha256(
+                self._read_regular_file_bounded(target, MAX_DOCUMENT_FILE_BYTES, "dokumentu")
+            ).hexdigest()
+            if existing_sha != sha:
+                raise WorkspaceConflictError(
+                    "DOCUMENT_FILE_COLLISION",
+                    "Plik o tej samej nazwie docelowej już istnieje i ma inną zawartość.",
+                )
+            return self.to_relative_posix(target), target, sha, False
+        _write_atomic(target, data, "Nie udało się zapisać pliku dokumentu.")
+        return self.to_relative_posix(target), target, sha, True
+
+    def save_document_bytes(
+        self,
+        owner_kind: str,
+        owner_id: str,
+        filename: str,
+        data: bytes,
+    ) -> tuple[str, Path, str]:
+        """Atomically persist an owner document under ``workspace/documents/<kind>/<id>/``."""
+        rel, target, sha, _ = self.save_document_bytes_tracked(owner_kind, owner_id, filename, data)
+        return rel, target, sha
+
+    def resolve_document_path(self, rel_path: str) -> Path:
+        """Resolve a stored document path strictly inside ``workspace/documents/`` without symlinks."""
+        parts = self._validate_strict_sidecar_rel_path(rel_path, "documents", 4)
+        if parts[1] not in ("building", "unit"):
+            raise WorkspaceSecurityError("INVALID_PATH", "Nieprawidłowa ścieżka dokumentu w katalogu roboczym.")
+        self._validate_entity_segment(parts[2], "właściciela dokumentu")
+        self._validate_sidecar_filename(parts[3])
+        self._check_unresolved_sidecar_chain(*parts[:-1])
+        resolved = self.resolve_workspace_path(rel_path, require_json=False, must_exist=True, forbid_final_symlink=True)
+        if not resolved.is_file():
+            raise WorkspaceSecurityError("INVALID_FILE_TYPE", "Wskazany dokument nie jest zwykłym plikiem.")
+        return resolved
+
+    def save_context_asset_bytes_tracked(
+        self,
+        context_id: str,
+        filename: str,
+        data: bytes,
+    ) -> tuple[str, Path, str, bool]:
+        """Atomically persist a site-context artifact returning ``(rel, abs_path, sha256, created_new)``."""
+        safe_ctx = self._validate_entity_segment(context_id, "kontekstu działki")
+        safe_name = self._validate_sidecar_filename(filename)
+        if not data:
+            raise WorkspaceError("EMPTY_FILE", "Plik kontekstu działki jest pusty.")
+        if len(data) > MAX_CONTEXT_ASSET_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Plik kontekstu działki przekracza limit rozmiaru ({MAX_CONTEXT_ASSET_BYTES} B).",
+            )
+        ext = Path(safe_name).suffix.lower()
+        sha = hashlib.sha256(data).hexdigest()
+        stem_safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(safe_name).stem).strip("._-")[:64] or "kontekst"
+        stored_name = self._validate_sidecar_filename(f"{sha[:12]}_{stem_safe}{ext}")
+        target_dir = self._ensure_safe_sidecar_dir("context", safe_ctx)
+        target = target_dir / stored_name
+        if target.is_symlink():
+            raise WorkspaceSecurityError("SYMLINK_ESCAPE", "Zapis pliku kontekstu przez link symboliczny jest zabroniony.")
+        if target.exists():
+            if not target.is_file():
+                raise WorkspaceSecurityError("INVALID_FILE_TYPE", "Ścieżka docelowa kontekstu nie jest zwykłym plikiem.")
+            existing_sha = hashlib.sha256(
+                self._read_regular_file_bounded(target, MAX_CONTEXT_ASSET_BYTES, "kontekstu działki")
+            ).hexdigest()
+            if existing_sha != sha:
+                raise WorkspaceConflictError(
+                    "CONTEXT_FILE_COLLISION",
+                    "Plik kontekstu o tej samej nazwie docelowej już istnieje i ma inną zawartość.",
+                )
+            return self.to_relative_posix(target), target, sha, False
+        _write_atomic(target, data, "Nie udało się zapisać pliku kontekstu działki.")
+        return self.to_relative_posix(target), target, sha, True
+
+    def save_context_asset_bytes(
+        self,
+        context_id: str,
+        filename: str,
+        data: bytes,
+    ) -> tuple[str, Path, str]:
+        """Atomically persist a site-context artifact under ``workspace/context/<context_id>/``."""
+        rel, target, sha, _ = self.save_context_asset_bytes_tracked(context_id, filename, data)
+        return rel, target, sha
+
+    def resolve_context_asset_path(self, rel_path: str) -> Path:
+        """Resolve a site-context asset strictly inside ``workspace/context/`` without symlinks."""
+        parts = self._validate_strict_sidecar_rel_path(rel_path, "context", 3)
+        self._validate_entity_segment(parts[1], "kontekstu działki")
+        self._validate_sidecar_filename(parts[2])
+        self._check_unresolved_sidecar_chain(*parts[:-1])
+        resolved = self.resolve_workspace_path(rel_path, require_json=False, must_exist=True, forbid_final_symlink=True)
+        if not resolved.is_file():
+            raise WorkspaceSecurityError("INVALID_FILE_TYPE", "Zasób kontekstu nie jest zwykłym plikiem.")
+        return resolved

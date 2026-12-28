@@ -4,13 +4,18 @@ import type {
   ChangeKind,
   DiffExportFormat,
   DiffViewMode,
+  DocumentCategory,
   HistoricalSubject,
   MatchMethod,
   MeasurementSource,
+  OfflineContextSourceKind,
   OpeningChangeKind,
   OpeningType,
+  OwnerKind,
   PhotoElementKind,
   ProposalStatus,
+  SearchResultKind,
+  SiteContextSourceKind,
   StructuralType,
   StructuralWarningSeverity,
   SwingDirection,
@@ -288,3 +293,44 @@ export function changeKindBadgeVariant(
       return "neutral";
   }
 }
+
+export const GEOPORTAL_DISCLAIMER_PL =
+  "Dane poglądowe GUGiK / Geoportal – nie zastępują pomiaru geodezyjnego ani dokumentacji projektowej.";
+
+export const OWNER_KIND_LABELS: Record<OwnerKind, string> = {
+  building: "Budynek",
+  unit: "Lokal",
+};
+
+export const DOCUMENT_CATEGORY_LABELS: Record<DocumentCategory, string> = {
+  protocol: "Protokół",
+  permit: "Pozwolenie / decyzja",
+  project: "Projekt / rzut",
+  contract: "Umowa",
+  photo_archive: "Archiwum zdjęć",
+  note: "Notatka",
+  other: "Inny",
+};
+
+export const SITE_CONTEXT_SOURCE_LABELS: Record<SiteContextSourceKind, string> = {
+  uldk: "GUGiK ULDK (działka)",
+  bdot10k: "BDOT10k (import lokalny)",
+  orthophoto: "Ortofotomapa (ORTO WMS 1.1.1)",
+  local_import: "Import lokalny (offline)",
+};
+
+export const OFFLINE_CONTEXT_SOURCE_LABELS: Record<OfflineContextSourceKind, string> = {
+  local_import: "Import lokalny (offline)",
+  bdot10k: "BDOT10k (plik lokalny)",
+  orthophoto: "Ortofotomapa (plik lokalny)",
+};
+
+export const SEARCH_RESULT_KIND_LABELS: Record<SearchResultKind, string> = {
+  building: "Budynek",
+  unit: "Lokal",
+  inventory_file: "Plik inwentaryzacji",
+  photo: "Zdjęcie",
+  document: "Dokument",
+  history: "Historia zmian",
+  site_context: "Kontekst działki",
+};

@@ -13,6 +13,7 @@ Design guarantees:
 
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 import textwrap
@@ -60,6 +61,7 @@ from scan2plan.pdf_export import (
     SUPPORTED_PDF_SCALES,
     PdfScaleOverflowError,
     _ensure_unicode_fonts,
+    _extract_pdf_line_lengths_mm,
     _normalize_whitespace,
 )
 
@@ -461,6 +463,7 @@ def verify_diff_pdf(
     path: Path,
     diff: ApartmentDiff,
     *,
+    view_mode: DiffViewMode = DiffViewMode.COMBINED,
     expected_scale: int | None = None,
     expected_paper: str | None = None,
     expected_orientation: Literal["landscape", "portrait"] | None = None,
@@ -518,6 +521,48 @@ def verify_diff_pdf(
         has_true_scale_notice = f"Skala rzeczywista 1:{expected_scale}" in norm_text
         if not has_true_scale_notice:
             reasons.append(f"Brak jawnego oznaczenia 'Skala rzeczywista 1:{expected_scale}' w PDF.")
+        if not is_report:
+            contents = reader.pages[0].get_contents()
+            if contents is None:
+                reasons.append(
+                    f"Brak strumienia wektorowego na stronie 1 PDF dla skali 1:{expected_scale}."
+                )
+            else:
+                stream_str = contents.get_data().decode("latin-1", errors="ignore")
+                drawn_mm = _extract_pdf_line_lengths_mm(stream_str)
+                expected_edges_mm: list[float] = []
+                for rd in diff.rooms:
+                    if view_mode == DiffViewMode.DEMOLITION and rd.change_kind == ChangeKind.ADDED:
+                        continue
+                    if view_mode == DiffViewMode.NEW_ELEMENTS and rd.change_kind == ChangeKind.REMOVED:
+                        continue
+                    use_b = view_mode == DiffViewMode.DEMOLITION or rd.target_polygon_m is None
+                    shape = rd.baseline_polygon_m if use_b else rd.target_polygon_m
+                    if shape is None or len(shape.exterior) < 2:
+                        continue
+                    pts = shape.exterior
+                    for i in range(len(pts)):
+                        a = pts[i]
+                        b = pts[(i + 1) % len(pts)]
+                        seg_m = math.hypot(b.x - a.x, b.y - a.y)
+                        if seg_m > 1e-6:
+                            expected_edges_mm.append(seg_m * (1000.0 / expected_scale))
+                if expected_edges_mm:
+                    remaining = list(drawn_mm)
+                    all_matched = bool(remaining)
+                    for exp in expected_edges_mm:
+                        hit_idx = next(
+                            (i for i, actual in enumerate(remaining) if abs(actual - exp) < 0.08),
+                            None,
+                        )
+                        if hit_idx is None:
+                            all_matched = False
+                            break
+                        remaining.pop(hit_idx)
+                    if not all_matched:
+                        reasons.append(
+                            f"Wektorowe długości odcinków w PDF różnicowym nie odpowiadają skali 1:{expected_scale}."
+                        )
     elif not is_report and not has_preview_notice:
         reasons.append(f"Brak klauzuli '{PREVIEW_SCALE_NOTICE}' na rzucie poglądowym.")
 
@@ -636,6 +681,7 @@ def export_diff_pdf(
         result = verify_diff_pdf(
             tmp_path,
             diff,
+            view_mode=view_mode,
             expected_scale=scale,
             expected_paper=paper,
             expected_orientation=orientation,

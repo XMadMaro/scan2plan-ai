@@ -201,6 +201,8 @@ class ControlCheckResult(BaseModel):
     discrepancy_pct: float
     within_tolerance: bool
     direction_angle_deg: float
+    source: MeasurementSource | None = None
+    status: VerificationStatus | None = None
 
 
 class UnderlayCalibration(BaseModel):

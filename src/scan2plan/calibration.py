@@ -28,6 +28,22 @@ from scan2plan.models import (
 
 CALIBRATION_EPSILON: float = 1e-9
 DEFAULT_CALIBRATION_TOLERANCE_M: float = 0.02  # 20 mm default for archival scans
+UNTRUSTED_CALIBRATION_SOURCES = frozenset(
+    {
+        MeasurementSource.AI_ESTIMATION,
+        MeasurementSource.VIDEO_ESTIMATION,
+        MeasurementSource.CALCULATED,
+        MeasurementSource.USER_STATEMENT,
+    }
+)
+UNTRUSTED_CALIBRATION_STATUSES = frozenset(
+    {
+        VerificationStatus.REJECTED,
+        VerificationStatus.ESTIMATED,
+        VerificationStatus.UNKNOWN,
+        VerificationStatus.UNVERIFIED,
+    }
+)
 ANISOTROPY_PARALLEL_ANGLE_DEG: float = 15.0
 ANISOTROPY_RATIO_THRESHOLD: float = 0.01  # > 1% relative scale difference across axes
 
@@ -249,6 +265,8 @@ def evaluate_control_measurements(
                 discrepancy_pct=disc_pct,
                 within_tolerance=abs_disc <= eff_tol,
                 direction_angle_deg=_segment_direction_deg(ma, mb),
+                source=meas.source,
+                status=meas.status,
             )
         )
 
@@ -332,7 +350,27 @@ def calibrate_from_points(
         tolerance_m=tolerance_m,
     )
     all_ok = all(chk.within_tolerance for chk in checks)
-    status = VerificationStatus.CROSS_CHECKED if (all_ok and not aniso_suspected) else VerificationStatus.UNVERIFIED
+    known_trusted = (
+        known_distance_source not in UNTRUSTED_CALIBRATION_SOURCES
+        and known_distance_status
+        not in (
+            VerificationStatus.REJECTED,
+            VerificationStatus.ESTIMATED,
+            VerificationStatus.UNKNOWN,
+        )
+    )
+    checks_trusted = all(
+        chk.source is not None
+        and chk.status is not None
+        and chk.source not in UNTRUSTED_CALIBRATION_SOURCES
+        and chk.status not in UNTRUSTED_CALIBRATION_STATUSES
+        for chk in checks
+    )
+    status = (
+        VerificationStatus.CROSS_CHECKED
+        if (all_ok and not aniso_suspected and known_trusted and checks_trusted)
+        else VerificationStatus.UNVERIFIED
+    )
 
     return base_cal.model_copy(
         update={

@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import math
+import os
+import stat
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 import ezdxf
+from ezdxf.lldxf.validator import dxf_info
 
 from scan2plan.calibration import DXF_UNIT_METERS
 from scan2plan.models import PointUV
+
+MAX_DXF_FILE_BYTES: int = 25 * 1024 * 1024  # 25 MB safety guard
+MAX_DXF_ENTITIES: int = 250_000
 
 DXF_UNIT_NAME_TO_CODE: dict[str, int] = {
     "in": 1,
@@ -88,15 +95,48 @@ def inspect_dxf_underlay(
     if not path.is_file():
         raise DxfImportError(f"Nie znaleziono pliku DXF: '{path}'.")
 
-    raw_bytes = path.read_bytes()
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise DxfImportError(f"Nie można otworzyć pliku DXF '{path}': {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise DxfImportError(f"Ścieżka DXF nie wskazuje na zwykły plik: '{path}'.")
+        if st.st_size > MAX_DXF_FILE_BYTES:
+            raise DxfImportError(
+                f"Plik DXF przekracza maksymalny limit rozmiaru ({MAX_DXF_FILE_BYTES} B)."
+            )
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_DXF_FILE_BYTES:
+                raise DxfImportError(
+                    f"Plik DXF przekracza maksymalny limit rozmiaru ({MAX_DXF_FILE_BYTES} B)."
+                )
+            chunks.append(chunk)
+        raw_bytes = b"".join(chunks)
+    finally:
+        os.close(fd)
+
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
 
     try:
-        doc = ezdxf.readfile(str(path))
-    except (OSError, ezdxf.DXFError, ValueError) as exc:
+        info = dxf_info(io.TextIOWrapper(io.BytesIO(raw_bytes), encoding="ascii", errors="ignore"))
+        encoding = info.encoding or "utf-8"
+        try:
+            text = raw_bytes.decode(encoding)
+        except UnicodeDecodeError:
+            text = raw_bytes.decode("cp1250", errors="replace")
+        doc = ezdxf.read(io.StringIO(text))
+        raw_units_code = int(doc.header.get("$INSUNITS", 0))
+    except (OSError, ezdxf.DXFError, ValueError, TypeError, LookupError) as exc:
         raise DxfImportError(f"Nie można odczytać pliku DXF '{path}': {exc}") from exc
-
-    raw_units_code = int(doc.header.get("$INSUNITS", 0))
     notes: list[str] = []
     if override_units is not None:
         key = override_units.strip().lower()
@@ -125,7 +165,13 @@ def inspect_dxf_underlay(
     segments: list[DxfSegment2D] = []
     unsupported_counter: Counter[str] = Counter()
 
+    entity_count = 0
     for entity in msp:
+        entity_count += 1
+        if entity_count > MAX_DXF_ENTITIES:
+            raise DxfImportError(
+                f"Plik DXF przekracza maksymalny limit liczby encji ({MAX_DXF_ENTITIES})."
+            )
         dxftype = entity.dxftype()
         layer = str(entity.dxf.layer) if entity.dxf.hasattr("layer") else "0"
         layers_seen.add(layer)

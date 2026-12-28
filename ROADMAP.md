@@ -1,6 +1,6 @@
 # ROADMAP.md – Scan2Plan AI
 
-Aktualny etap: **v0.7 – Differential Inventory** (`ZATWIERDZONY` — ukończono **007A–007D**; v0.6 `ZATWIERDZONY`, v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
+Aktualny etap: **v0.8 – Property Management** (`ZATWIERDZONY` — ukończono **v0.7.1** oraz **008A–008D**; v0.7 `ZATWIERDZONY`, v0.6 `ZATWIERDZONY`, v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
 
 ## v0.1 – Geometry Core `[UKOŃCZONY – REVIEW]`
 - Python 3.12, Pydantic v2, JSON, Shapely.
@@ -53,7 +53,12 @@ Aktualny etap: **v0.7 – Differential Inventory** (`ZATWIERDZONY` — ukończon
 - Porównanie stanów (`archival`, `observed`, `proposed`, `as_built`).
 - Rzut wyburzeń, rzut nowych elementów, raport różnic i historia zmian.
 
-## v0.8 – Property Management
+## v0.8 – Property Management `[ZATWIERDZONY]`
+- **v0.7.1 `[ZATWIERDZONY]`**: Hardening pass (`Batch 1` + `Batch 2`: `REJECTED_ELEMENT` split, źródła kalibracji/triangulacji, pośrednia ochrona `APPROVED`, `RESERVED_DIRECTORY`, limity uploadu/DXF/PDF/ZIP, `890 passed`, re-audyt `ZATWIERDZALNE`).
+- **008A `[ZATWIERDZONY]`**: `property_models.py`, `property_db.py` (stdlib `sqlite3`, `WAL`, `foreign_keys=ON`, `FTS5` + fallback `LIKE`, backup JSON), `tests/test_property_db.py`, re-audyt `ZATWIERDZALNE`.
+- **008B `[ZATWIERDZONY]`**: `geoportal.py` (GRS80 ↔ `EPSG:2180`, import offline, opt-in HTTPS `ULDK` + `ORTO WMS 1.1.1`, ochrona SSRF, `unverified`), storage `catalog/`/`documents/`/`context/` w `workspace.py`, `tests/test_geoportal.py`, re-audyt `ZATWIERDZALNE`.
+- **008C `[ZATWIERDZONY]`**: `property_api.py` (`/api/catalog`), integracja `api.py`/`cli.py`, testy `test_property_api.py` + `test_cli_property.py`, re-audyt `ZATWIERDZALNE`, test live `GUGiK/Geoportal` (`ULDK by_id`/`by_xy` + `ORTO WMS 1.1.1` PASS; naprawione `NETWORK_TIMEOUT`/`TLS_ERROR`/`NETWORK_ERROR` i `safe=","`).
+- **008D `[ZATWIERDZONY]`**: UI „Kartoteka” (`CatalogDialog.tsx`, `SiteContextTab.tsx`, `TopBar.tsx`, `App.tsx`, `types/api.ts`, `lib/api.ts`, `lib/labels.ts`), `50 Vitest`, `tsc`, `vite build`, weryfikacja live w przeglądarce (`1440×900`, `1106×800`), re-audyt `ZATWIERDZALNE`.
 - SQLite, budynki, lokale, kartoteki, zdjęcia, dokumenty, historia inwentaryzacji i wyszukiwanie.
 - Kontekst działki i budynku z otwartych, lokalnie zapisywanych danych GUGiK / Geoportal (`ULDK` / `BDOT10k` / ortofotomapa, orientacja północ–południe, status `unverified` – bez kluczy płatnych API).
 

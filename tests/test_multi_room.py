@@ -23,6 +23,7 @@ from scan2plan.geometry import (
 from scan2plan.models import (
     Apartment,
     BoundarySegment,
+    MeasurementSource,
     Room,
     StructuralType,
     ValidationSeverity,
@@ -136,8 +137,8 @@ def test_tapered_non_parallel_old_building_wall_is_supported() -> None:
             BoundarySegment(id="s8", start_vertex_id="v8", end_vertex_id="v5", status=VerificationStatus.MEASURED),
         ),
         rooms=(
-            Room(id="r1", name="Pokój 1", vertex_ids=("v1", "v2", "v3", "v4"), height_m=3.1, height_status=VerificationStatus.MEASURED),
-            Room(id="r2", name="Pokój 2", vertex_ids=("v5", "v6", "v7", "v8"), height_m=3.1, height_status=VerificationStatus.MEASURED),
+            Room(id="r1", name="Pokój 1", vertex_ids=("v1", "v2", "v3", "v4"), height_m=3.1, height_source=MeasurementSource.MANUAL_MEASUREMENT, height_status=VerificationStatus.MEASURED),
+            Room(id="r2", name="Pokój 2", vertex_ids=("v5", "v6", "v7", "v8"), height_m=3.1, height_source=MeasurementSource.MANUAL_MEASUREMENT, height_status=VerificationStatus.MEASURED),
         ),
         walls=(
             Wall(

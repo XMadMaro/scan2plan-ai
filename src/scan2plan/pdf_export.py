@@ -32,7 +32,8 @@ from scan2plan.geometry import (
     resolve_door_hinge_and_latch,
 )
 from scan2plan.models import Apartment, OpeningType
-from scan2plan.validation import validate_apartment
+from scan2plan.scene import door_swing_cardinal_points
+from scan2plan.validation import report_with_rejected_errors, validate_apartment
 
 DRAFT_DOCUMENT_NOTICE = "DOKUMENTACJA ROBOCZA – DO WERYFIKACJI"
 PREVIEW_SCALE_NOTICE = "RZUT POGLĄDOWY – BEZ GWARANTOWANEJ SKALI WYDRUKU"
@@ -46,9 +47,83 @@ PAPER_SIZES_PT: dict[str, tuple[float, float]] = {
 FONT_REGULAR_NAME = "Scan2PlanSans"
 FONT_BOLD_NAME = "Scan2PlanSansBold"
 
-_PDF_LINE_RE = re.compile(
-    r"(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+m\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+l"
+_PDF_NUM = r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+_PDF_OP_RE = re.compile(
+    rf"({_PDF_NUM})\s+({_PDF_NUM})\s+({_PDF_NUM})\s+({_PDF_NUM})\s+({_PDF_NUM})\s+({_PDF_NUM})\s+cm\b"
+    rf"|({_PDF_NUM})\s+({_PDF_NUM})\s+({_PDF_NUM})\s+({_PDF_NUM})\s+re\b"
+    rf"|({_PDF_NUM})\s+({_PDF_NUM})\s+(m|l)\b"
+    r"|\b(h|q|Q)\b"
 )
+
+
+def _mul_pdf_matrix(
+    m1: tuple[float, float, float, float, float, float],
+    m2: tuple[float, float, float, float, float, float],
+) -> tuple[float, float, float, float, float, float]:
+    """Multiply PDF row-vector matrices m1 @ m2 (applying m1 first, then CTM m2)."""
+    a1, b1, c1, d1, e1, f1 = m1
+    a2, b2, c2, d2, e2, f2 = m2
+    return (
+        a1 * a2 + b1 * c2,
+        a1 * b2 + b1 * d2,
+        c1 * a2 + d1 * c2,
+        c1 * b2 + d1 * d2,
+        e1 * a2 + f1 * c2 + e2,
+        e1 * b2 + f1 * d2 + f2,
+    )
+
+
+def _apply_pdf_ctm(
+    ctm: tuple[float, float, float, float, float, float],
+    x: float,
+    y: float,
+) -> tuple[float, float]:
+    a, b, c, d, e, f = ctm
+    return (a * x + c * y + e, b * x + d * y + f)
+
+
+def _extract_pdf_line_lengths_mm(stream_str: str) -> list[float]:
+    """Walk PDF graphics state (q/Q/cm/m/l/h/re) and return drawn segment lengths in millimeters."""
+    stack: list[tuple[float, float, float, float, float, float]] = [(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)]
+    cur_pt: tuple[float, float] | None = None
+    subpath_start: tuple[float, float] | None = None
+    lengths_mm: list[float] = []
+    for match in _PDF_OP_RE.finditer(stream_str):
+        if match.group(1) is not None:
+            new_m = tuple(float(match.group(i)) for i in range(1, 7))
+            stack[-1] = _mul_pdf_matrix(new_m, stack[-1])  # type: ignore[arg-type]
+        elif match.group(7) is not None:
+            rx, ry, rw, rh = (float(match.group(i)) for i in range(7, 11))
+            ctm = stack[-1]
+            p0 = _apply_pdf_ctm(ctm, rx, ry)
+            p1 = _apply_pdf_ctm(ctm, rx + rw, ry)
+            p2 = _apply_pdf_ctm(ctm, rx + rw, ry + rh)
+            p3 = _apply_pdf_ctm(ctm, rx, ry + rh)
+            for pa, pb in ((p0, p1), (p1, p2), (p2, p3), (p3, p0)):
+                lengths_mm.append(math.hypot(pb[0] - pa[0], pb[1] - pa[1]) / mm)
+            cur_pt = p0
+            subpath_start = p0
+        elif match.group(11) is not None:
+            x = float(match.group(11))
+            y = float(match.group(12))
+            op = match.group(13)
+            pt = _apply_pdf_ctm(stack[-1], x, y)
+            if op == "m":
+                subpath_start = pt
+            elif op == "l" and cur_pt is not None:
+                lengths_mm.append(math.hypot(pt[0] - cur_pt[0], pt[1] - cur_pt[1]) / mm)
+            cur_pt = pt
+        elif match.group(14) == "h":
+            if cur_pt is not None and subpath_start is not None:
+                dist_mm = math.hypot(subpath_start[0] - cur_pt[0], subpath_start[1] - cur_pt[1]) / mm
+                if dist_mm > 1e-6:
+                    lengths_mm.append(dist_mm)
+                cur_pt = subpath_start
+        elif match.group(14) == "q":
+            stack.append(stack[-1])
+        elif match.group(14) == "Q" and len(stack) > 1:
+            stack.pop()
+    return lengths_mm
 
 
 class PdfFontError(RuntimeError):
@@ -194,9 +269,10 @@ def _compute_plan_bounds_m(apartment: Apartment) -> tuple[float, float, float, f
             ogeom = calculate_opening_geometry(apartment, op)
             hinge_info = resolve_door_hinge_and_latch(ogeom)
             if hinge_info is not None:
-                hinge, _, swing_n = hinge_info
-                xs.append(hinge.x + swing_n[0] * ogeom.width_m)
-                ys.append(hinge.y + swing_n[1] * ogeom.width_m)
+                hinge, latch, swing_n = hinge_info
+                for px, py in door_swing_cardinal_points(hinge, latch, swing_n, ogeom.width_m):
+                    xs.append(px)
+                    ys.append(py)
     return min(xs), min(ys), max(xs), max(ys)
 
 
@@ -314,12 +390,14 @@ def verify_pdf(
     vector_scale_verified: bool | None = None
     if expected_scale is not None and apartment is not None and page_count >= 1:
         contents = reader.pages[0].get_contents()
-        if contents is not None:
+        if contents is None:
+            vector_scale_verified = False
+            failure_reasons.append(
+                f"Brak strumienia wektorowego na stronie 1 PDF dla skali 1:{expected_scale}."
+            )
+        else:
             stream_str = contents.get_data().decode("latin-1", errors="ignore")
-            drawn_mm = [
-                math.hypot(float(x2) - float(x1), float(y2) - float(y1)) / mm
-                for x1, y1, x2, y2 in _PDF_LINE_RE.findall(stream_str)
-            ]
+            drawn_mm = _extract_pdf_line_lengths_mm(stream_str)
             vertex_map = {v.id: v for v in apartment.vertices}
             expected_seg_lens_mm = [
                 calculate_distance(
@@ -329,10 +407,16 @@ def verify_pdf(
                 for room in apartment.rooms
                 for seg in get_room_boundary_segments(apartment, room)
             ]
-            vector_scale_verified = all(
-                any(abs(actual - exp) < 0.05 for actual in drawn_mm)
-                for exp in expected_seg_lens_mm
-            )
+            # Check multiplicity (exact matched segments, not reusing a single matching edge).
+            remaining = list(drawn_mm)
+            all_matched = bool(expected_seg_lens_mm) and bool(remaining)
+            for exp in expected_seg_lens_mm:
+                hit_idx = next((i for i, actual in enumerate(remaining) if abs(actual - exp) < 0.05), None)
+                if hit_idx is None:
+                    all_matched = False
+                    break
+                remaining.pop(hit_idx)
+            vector_scale_verified = all_matched
             if not vector_scale_verified:
                 failure_reasons.append(
                     f"Wektorowe długości odcinków w PDF nie odpowiadają deklarowanej skali 1:{expected_scale}."
@@ -450,7 +534,7 @@ def export_pdf(
             f"Dozwolone skale: {', '.join(f'1:{s}' for s in SUPPORTED_PDF_SCALES)}."
         )
 
-    report = validate_apartment(apartment)
+    report = report_with_rejected_errors(validate_apartment(apartment))
     if not report.is_valid:
         raise ExportBlockedError(report)
 

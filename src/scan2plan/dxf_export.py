@@ -23,7 +23,7 @@ from scan2plan.geometry import (
     resolve_door_hinge_and_latch,
 )
 from scan2plan.models import Apartment, OpeningType, ValidationReport
-from scan2plan.validation import validate_apartment
+from scan2plan.validation import report_with_rejected_errors, validate_apartment
 
 REQUIRED_DXF_LAYERS: tuple[str, ...] = (
     "A-WALL-EXISTING",
@@ -262,14 +262,40 @@ def verify_dxf(path: Path, apartment: Apartment) -> DxfVerificationResult:
     window_entity_count = sum(1 for e in msp if e.dxf.layer == "A-WINDOW")
     dimension_entity_count = sum(1 for e in msp if e.dxf.layer == "A-DIMENSIONS")
 
-    expected_door_or_passage = sum(
-        1 for op in apartment.openings if op.opening_type in (OpeningType.DOOR, OpeningType.PASSAGE)
-    )
-    expected_window_count = sum(
-        1 for op in apartment.openings if op.opening_type == OpeningType.WINDOW
+    expected_door_entity_count = 0
+    expected_window_entity_count = 0
+    opening_errors: list[str] = []
+    for op in apartment.openings:
+        try:
+            ogeom = calculate_opening_geometry(apartment, op)
+        except Exception as exc:
+            opening_errors.append(f"Błąd geometrii otworu '{op.id}' podczas weryfikacji DXF: {exc}")
+            continue
+        w_mm = math.hypot(
+            meters_to_millimeters(ogeom.end_point.x) - meters_to_millimeters(ogeom.start_point.x),
+            meters_to_millimeters(ogeom.end_point.y) - meters_to_millimeters(ogeom.start_point.y),
+        )
+        if w_mm <= 1e-6:
+            continue
+        has_opp = ogeom.opposite_start_point is not None and ogeom.opposite_end_point is not None
+        if op.opening_type == OpeningType.DOOR:
+            expected_door_entity_count += 3 + (3 if has_opp else 0)
+            if resolve_door_hinge_and_latch(ogeom) is not None:
+                expected_door_entity_count += 2
+        elif op.opening_type == OpeningType.PASSAGE:
+            expected_door_entity_count += 3 + (3 if has_opp else 0)
+        elif op.opening_type == OpeningType.WINDOW:
+            expected_window_entity_count += 4
+
+    has_draft_notice = any(
+        ent.dxf.layer == "A-WARNINGS"
+        and DRAFT_NOTICE in (ent.dxf.text if ent.dxftype() == "TEXT" else ent.text)
+        for ent in msp.query("TEXT MTEXT")
     )
 
-    failure_reasons: list[str] = []
+    failure_reasons: list[str] = list(opening_errors)
+    if not has_draft_notice:
+        failure_reasons.append(f"Brak wymaganej klauzuli roboczej '{DRAFT_NOTICE}' na warstwie A-WARNINGS.")
     if not units_valid:
         failure_reasons.append(
             f"Nieprawidłowe jednostki DXF ($INSUNITS={units_code}, oczekiwano {int(dxf_units.MM)} – mm)."
@@ -289,10 +315,16 @@ def verify_dxf(path: Path, apartment: Apartment) -> DxfVerificationResult:
         failure_reasons.append(
             f"Niezgodność zakresu współrzędnych: {bounds_mm} vs oczekiwane {expected_bounds_mm}."
         )
-    if expected_door_or_passage > 0 and door_entity_count == 0:
-        failure_reasons.append("Brak encji drzwi/przejść na warstwie A-DOOR.")
-    if expected_window_count > 0 and window_entity_count == 0:
-        failure_reasons.append("Brak encji okien na warstwie A-WINDOW pomimo zdefiniowanych okien.")
+    if door_entity_count != expected_door_entity_count:
+        failure_reasons.append(
+            f"Nieprawidłowa liczba encji drzwi/przejść na warstwie A-DOOR: "
+            f"{door_entity_count} (oczekiwano {expected_door_entity_count})."
+        )
+    if window_entity_count != expected_window_entity_count:
+        failure_reasons.append(
+            f"Nieprawidłowa liczba encji okien na warstwie A-WINDOW: "
+            f"{window_entity_count} (oczekiwano {expected_window_entity_count})."
+        )
     if dimension_entity_count == 0:
         failure_reasons.append("Brak encji wymiarowania na warstwie A-DIMENSIONS.")
     if len(auditor.errors) > 0:
@@ -325,7 +357,7 @@ def verify_dxf(path: Path, apartment: Apartment) -> DxfVerificationResult:
 
 def export_dxf(apartment: Apartment, output_path: Path) -> DxfVerificationResult:
     """Export a validated single- or multi-room Apartment to R2010 DXF (mm) and verify it."""
-    report = validate_apartment(apartment)
+    report = report_with_rejected_errors(validate_apartment(apartment))
     if not report.is_valid:
         raise ExportBlockedError(report)
 

@@ -49,6 +49,7 @@ from scan2plan.underlay_import import (
 )
 from scan2plan.validation import (
     load_and_validate_json,
+    report_with_rejected_errors,
     validate_apartment,
     write_validation_report,
 )
@@ -200,6 +201,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     default_report_path = output_dir / "validation.json"
 
     apartment, report = load_and_validate_json(input_path)
+    report = report_with_rejected_errors(report)
 
     if not report.is_valid or apartment is None:
         print(
@@ -763,6 +765,7 @@ def _cmd_export_docs(args: argparse.Namespace) -> int:
     try:
         input_path = Path(args.input_file)
         apartment, report = load_and_validate_json(input_path)
+        report = report_with_rejected_errors(report)
     except (OSError, ValidationError, ValueError) as exc:
         print(f"BŁĄD: Nie udało się wczytać modelu mieszkania: {exc}", file=sys.stderr)
         return 1
@@ -857,6 +860,7 @@ def _cmd_export_package(args: argparse.Namespace) -> int:
     try:
         input_path = Path(args.input_file)
         apartment, report = load_and_validate_json(input_path)
+        report = report_with_rejected_errors(report)
     except (OSError, ValidationError, ValueError) as exc:
         print(f"BŁĄD: Nie udało się wczytać modelu mieszkania: {exc}", file=sys.stderr)
         return 1
@@ -1470,7 +1474,489 @@ def build_parser() -> argparse.ArgumentParser:
     )
     diff_parser.set_defaults(func=_cmd_diff)
 
+    # ---- v0.8 Property catalog CLI (`catalog`, `building`, `unit`, `context`) ----
+    cat_parser = subparsers.add_parser("catalog", help="Lokalny katalog SQLite nieruchomości (v0.8).")
+    cat_sub = cat_parser.add_subparsers(dest="catalog_action", required=True)
+    for name, help_txt in (
+        ("stats", "Pokaż statystyki katalogu."),
+        ("reindex", "Odbuduj indeksy z plików JSON/dossiers/history."),
+    ):
+        sp = cat_sub.add_parser(name, help=help_txt)
+        sp.add_argument("--workspace", required=True, help="Katalog przestrzeni roboczej.")
+        sp.set_defaults(func=_cmd_catalog)
+    cs = cat_sub.add_parser("search", help="Przeszukaj katalog (FTS5 / fallback LIKE).")
+    cs.add_argument("query", help="Fraza wyszukiwania (polskie znaki składane).")
+    cs.add_argument("--workspace", required=True)
+    cs.add_argument(
+        "--kind",
+        choices=("building", "unit", "inventory_file", "photo", "document", "history", "site_context"),
+        default=None,
+    )
+    cs.add_argument("--limit", type=int, default=20)
+    cs.set_defaults(func=_cmd_catalog)
+    ce = cat_sub.add_parser("export-backup", help="Wyeksportuj kopię JSON katalogu.")
+    ce.add_argument("--workspace", required=True)
+    ce.add_argument("--output", "-o", required=True)
+    ce.set_defaults(func=_cmd_catalog)
+    ci = cat_sub.add_parser("import-backup", help="Zaimportuj kopię JSON katalogu.")
+    ci.add_argument("input_file")
+    ci.add_argument("--workspace", required=True)
+    ci.add_argument("--overwrite", action="store_true")
+    ci.set_defaults(func=_cmd_catalog)
+
+    bld_parser = subparsers.add_parser("building", help="Zarządzanie budynkami w katalogu.")
+    bld_sub = bld_parser.add_subparsers(dest="building_action", required=True)
+    bl = bld_sub.add_parser("list", help="Lista budynków.")
+    bl.add_argument("--workspace", required=True)
+    bl.set_defaults(func=_cmd_building)
+    ba = bld_sub.add_parser("add", help="Dodaj budynek.")
+    ba.add_argument("--workspace", required=True)
+    ba.add_argument("--id", default=None)
+    ba.add_argument("--name", required=True)
+    ba.add_argument("--address", default=None)
+    ba.add_argument("--city", default=None)
+    ba.add_argument("--postal-code", default=None)
+    ba.add_argument("--year-built", type=int, default=None)
+    ba.add_argument("--floors", type=int, default=None)
+    ba.add_argument("--teryt", default=None)
+    ba.add_argument("--north-angle", type=float, default=None)
+    ba.add_argument("--notes", default=None)
+    ba.set_defaults(func=_cmd_building)
+    bd = bld_sub.add_parser("delete", help="Usuń budynek.")
+    bd.add_argument("building_id")
+    bd.add_argument("--workspace", required=True)
+    bd.add_argument("--force", action="store_true")
+    bd.set_defaults(func=_cmd_building)
+
+    unit_parser = subparsers.add_parser("unit", help="Zarządzanie lokalami w katalogu.")
+    unit_sub = unit_parser.add_subparsers(dest="unit_action", required=True)
+    ul = unit_sub.add_parser("list", help="Lista lokali.")
+    ul.add_argument("--workspace", required=True)
+    ul.add_argument("--building", default=None)
+    ul.set_defaults(func=_cmd_unit)
+    ua = unit_sub.add_parser("add", help="Dodaj lokal.")
+    ua.add_argument("--workspace", required=True)
+    ua.add_argument("--building", required=True)
+    ua.add_argument("--id", default=None)
+    ua.add_argument("--label", required=True)
+    ua.add_argument("--number", default=None)
+    ua.add_argument("--floor", default=None)
+    ua.add_argument("--project-id", default=None)
+    ua.add_argument("--tags", default=None, help="Tagi rozdzielone przecinkiem.")
+    ua.add_argument("--notes", default=None)
+    ua.set_defaults(func=_cmd_unit)
+    ulk = unit_sub.add_parser("link", help="Powiąż plik inwentaryzacji JSON z lokalem.")
+    ulk.add_argument("relative_path")
+    ulk.add_argument("unit_id")
+    ulk.add_argument("--workspace", required=True)
+    ulk.set_defaults(func=_cmd_unit)
+    uul = unit_sub.add_parser("unlink", help="Odepnij plik inwentaryzacji od lokalu.")
+    uul.add_argument("relative_path")
+    uul.add_argument("--workspace", required=True)
+    uul.set_defaults(func=_cmd_unit)
+    ud = unit_sub.add_parser("delete", help="Usuń lokal.")
+    ud.add_argument("unit_id")
+    ud.add_argument("--workspace", required=True)
+    ud.add_argument("--force", action="store_true")
+    ud.set_defaults(func=_cmd_unit)
+
+    ctx_parser = subparsers.add_parser("context", help="Kontekst działki i opt-in GUGiK/Geoportal.")
+    ctx_sub = ctx_parser.add_subparsers(dest="context_action", required=True)
+    xl = ctx_sub.add_parser("list", help="Lista kontekstów działki.")
+    xl.add_argument("--workspace", required=True)
+    xl.add_argument("--owner-kind", choices=("building", "unit"), default=None)
+    xl.add_argument("--owner-id", default=None)
+    xl.set_defaults(func=_cmd_context)
+    xi = ctx_sub.add_parser("import", help="Zaimportuj lokalny plik kontekstu (offline).")
+    xi.add_argument("input_file")
+    xi.add_argument("--workspace", required=True)
+    xi.add_argument("--owner-kind", choices=("building", "unit"), required=True)
+    xi.add_argument("--owner-id", required=True)
+    xi.add_argument("--crs", default=None)
+    xi.add_argument("--teryt", default=None)
+    xi.add_argument("--notes", default=None)
+    xi.set_defaults(func=_cmd_context)
+    xu = ctx_sub.add_parser("fetch-uldk", help="Pobierz działkę z GUGiK ULDK (wymaga --allow-network).")
+    xu.add_argument("--workspace", required=True)
+    xu.add_argument("--owner-kind", choices=("building", "unit"), required=True)
+    xu.add_argument("--owner-id", required=True)
+    xu.add_argument("--teryt", default=None)
+    xu.add_argument("--xy", type=float, nargs=2, default=None, metavar=("X", "Y"))
+    xu.add_argument("--srid", type=int, choices=(2180, 4326), default=2180)
+    xu.add_argument("--allow-network", action="store_true", help="Jawnie włącz połączenie HTTPS do GUGiK.")
+    xu.add_argument("--notes", default=None)
+    xu.set_defaults(func=_cmd_context)
+    xo = ctx_sub.add_parser("fetch-ortho", help="Pobierz ortofotomapę ORTO WMS 1.1.1 (wymaga --allow-network).")
+    xo.add_argument("--workspace", required=True)
+    xo.add_argument("--owner-kind", choices=("building", "unit"), required=True)
+    xo.add_argument("--owner-id", required=True)
+    xo.add_argument("--bbox", type=float, nargs=4, required=True, metavar=("MINX", "MINY", "MAXX", "MAXY"))
+    xo.add_argument("--width", type=int, default=1024)
+    xo.add_argument("--height", type=int, default=1024)
+    xo.add_argument("--teryt", default=None)
+    xo.add_argument("--allow-network", action="store_true", help="Jawnie włącz połączenie HTTPS do Geoportal.")
+    xo.add_argument("--notes", default=None)
+    xo.set_defaults(func=_cmd_context)
+    xd = ctx_sub.add_parser("delete", help="Usuń kontekst działki.")
+    xd.add_argument("context_id")
+    xd.add_argument("--workspace", required=True)
+    xd.set_defaults(func=_cmd_context)
+
     return parser
+
+
+def _cmd_catalog(args: argparse.Namespace) -> int:
+    import errno
+    import sqlite3
+    import stat
+
+    from scan2plan.property_db import PropertyCatalogDB
+    from scan2plan.property_models import CatalogBackupPayload, PropertyCatalogError
+    from scan2plan.workspace import MAX_PROJECT_JSON_BYTES
+
+    try:
+        store = WorkspaceStore(Path(args.workspace))
+        store.catalog_db_path()
+        db = PropertyCatalogDB(store.root)
+        action = args.catalog_action
+        if action == "stats":
+            print(db.stats().model_dump_json(indent=2))
+            return 0
+        if action == "reindex":
+            print(db.reindex_workspace(store).model_dump_json(indent=2))
+            return 0
+        if action == "search":
+            if not (1 <= args.limit <= 200):
+                print("BŁĄD: Parametr --limit musi mieścić się w zakresie 1–200.", file=sys.stderr)
+                return 1
+            kinds = (args.kind,) if args.kind else None
+            print(db.search(args.query, kinds=kinds, limit=args.limit).model_dump_json(indent=2))
+            return 0
+        if action == "export-backup":
+            out = Path(args.output)
+            if out.exists() and out.is_dir():
+                print(f"BŁĄD: Ścieżka wyjściowa '{out}' jest katalogiem.", file=sys.stderr)
+                return 1
+            out.parent.mkdir(parents=True, exist_ok=True)
+            data = (db.export_backup().model_dump_json(indent=2) + "\n").encode("utf-8")
+            fd, tmp_name = tempfile.mkstemp(prefix=".s2p_cat_", suffix=".json", dir=str(out.parent))
+            tmp_p = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_p, out)
+            except BaseException:
+                tmp_p.unlink(missing_ok=True)
+                raise
+            print(f"OK: Zapisano kopię katalogu: {out}")
+            return 0
+        if action == "import-backup":
+            in_path = Path(args.input_file)
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            try:
+                fd = os.open(in_path, flags)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    print("BŁĄD: Odczyt pliku kopii katalogu przez link symboliczny jest zabroniony.", file=sys.stderr)
+                    return 1
+                raise
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    print("BŁĄD: Ścieżka pliku kopii katalogu nie jest zwykłym plikiem.", file=sys.stderr)
+                    return 1
+                if st.st_size > MAX_PROJECT_JSON_BYTES:
+                    print(
+                        f"BŁĄD: Plik kopii katalogu przekracza limit {MAX_PROJECT_JSON_BYTES} B.",
+                        file=sys.stderr,
+                    )
+                    return 1
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_PROJECT_JSON_BYTES:
+                        print(
+                            f"BŁĄD: Plik kopii katalogu przekracza limit {MAX_PROJECT_JSON_BYTES} B.",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    chunks.append(chunk)
+                raw_text = b"".join(chunks).decode("utf-8")
+            finally:
+                os.close(fd)
+            payload = CatalogBackupPayload.model_validate_json(raw_text)
+            stats = db.import_backup(payload, overwrite_existing=bool(args.overwrite))
+            print(stats.model_dump_json(indent=2))
+            return 0
+        print(f"BŁĄD: Nieznana akcja katalogu '{action}'.", file=sys.stderr)
+        return 1
+    except (OSError, ValidationError, ValueError, WorkspaceError, PropertyCatalogError, sqlite3.Error) as exc:
+        print(f"BŁĄD katalogu: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_building(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from scan2plan.property_api import cleanup_deleted_catalog_files
+    from scan2plan.property_db import PropertyCatalogDB
+    from scan2plan.property_models import BuildingCreate, PropertyCatalogError
+
+    try:
+        store = WorkspaceStore(Path(args.workspace))
+        store.catalog_db_path()
+        db = PropertyCatalogDB(store.root)
+        action = args.building_action
+        if action == "list":
+            items = [b.model_dump(mode="json") for b in db.list_buildings()]
+            print(json.dumps(items, ensure_ascii=False, indent=2))
+            return 0
+        if action == "add":
+            rec = db.create_building(
+                BuildingCreate(
+                    building_id=args.id,
+                    name=args.name,
+                    address=args.address,
+                    city=args.city,
+                    postal_code=args.postal_code,
+                    year_built=args.year_built,
+                    floors_count=args.floors,
+                    parcel_teryt_id=args.teryt,
+                    north_angle_deg=args.north_angle,
+                    notes=args.notes,
+                )
+            )
+            print(rec.model_dump_json(indent=2))
+            return 0
+        if action == "delete":
+            docs, ctxs = db.delete_building_with_dependents(args.building_id, force=bool(args.force))
+            warnings = cleanup_deleted_catalog_files(store, docs, ctxs)
+            for w in warnings:
+                print(f"OSTRZEŻENIE: {w}", file=sys.stderr)
+            print(f"OK: Usunięto budynek '{args.building_id}'.")
+            return 0
+        print(f"BŁĄD: Nieznana akcja budynku '{action}'.", file=sys.stderr)
+        return 1
+    except (OSError, ValidationError, ValueError, WorkspaceError, PropertyCatalogError, sqlite3.Error) as exc:
+        print(f"BŁĄD budynku: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_unit(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from scan2plan.property_api import cleanup_deleted_catalog_files
+    from scan2plan.property_db import PropertyCatalogDB
+    from scan2plan.property_models import PropertyCatalogError, UnitCreate
+    from scan2plan.workspace import _PROJECT_LIST_EXCLUDED_DIRS
+
+    try:
+        store = WorkspaceStore(Path(args.workspace))
+        store.catalog_db_path()
+        db = PropertyCatalogDB(store.root)
+        action = args.unit_action
+        if action == "list":
+            items = [u.model_dump(mode="json") for u in db.list_units(building_id=args.building)]
+            print(json.dumps(items, ensure_ascii=False, indent=2))
+            return 0
+        if action == "add":
+            tags = tuple(t.strip() for t in args.tags.split(",") if t.strip()) if args.tags else ()
+            rec = db.create_unit(
+                UnitCreate(
+                    unit_id=args.id,
+                    building_id=args.building,
+                    label=args.label,
+                    unit_number=args.number,
+                    floor_label=args.floor,
+                    project_id=args.project_id,
+                    tags=tags,
+                    notes=args.notes,
+                )
+            )
+            print(rec.model_dump_json(indent=2))
+            return 0
+        if action == "link":
+            resolved = store.resolve_workspace_path(args.relative_path, require_json=True, must_exist=True)
+            rel = store.to_relative_posix(resolved)
+            top_dir = rel.split("/", 1)[0].lower()
+            if top_dir in _PROJECT_LIST_EXCLUDED_DIRS:
+                print(
+                    f"BŁĄD lokalu: Nie można powiązać pliku z katalogu pomocniczego '{top_dir}'.",
+                    file=sys.stderr,
+                )
+                return 1
+            db.link_inventory_file(rel, args.unit_id)
+            print(f"OK: Powiązano '{rel}' z lokalem '{args.unit_id}'.")
+            return 0
+        if action == "unlink":
+            resolved = store.resolve_workspace_path(args.relative_path, require_json=True, must_exist=False)
+            rel = store.to_relative_posix(resolved)
+            db.unlink_inventory_file(rel)
+            print(f"OK: Odpięto '{rel}' od lokalu.")
+            return 0
+        if action == "delete":
+            docs, ctxs = db.delete_unit_with_dependents(args.unit_id, force=bool(args.force))
+            warnings = cleanup_deleted_catalog_files(store, docs, ctxs)
+            for w in warnings:
+                print(f"OSTRZEŻENIE: {w}", file=sys.stderr)
+            print(f"OK: Usunięto lokal '{args.unit_id}'.")
+            return 0
+        print(f"BŁĄD: Nieznana akcja lokalu '{action}'.", file=sys.stderr)
+        return 1
+    except (OSError, ValidationError, ValueError, WorkspaceError, PropertyCatalogError, sqlite3.Error) as exc:
+        print(f"BŁĄD lokalu: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_context(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from scan2plan.geoportal import (
+        GeoportalError,
+        GeoportalNetworkDisabledError,
+        fetch_orthophoto_wms,
+        fetch_uldk_parcel_by_id,
+        fetch_uldk_parcel_by_xy,
+        import_site_context_file,
+    )
+    from scan2plan.property_db import PropertyCatalogDB
+    from scan2plan.property_models import PropertyCatalogError
+
+    try:
+        store = WorkspaceStore(Path(args.workspace))
+        store.catalog_db_path()
+        db = PropertyCatalogDB(store.root)
+        action = args.context_action
+        if action == "list":
+            items = [
+                c.model_dump(mode="json")
+                for c in db.list_site_contexts(owner_kind=args.owner_kind, owner_id=args.owner_id)
+            ]
+            print(json.dumps(items, ensure_ascii=False, indent=2))
+            return 0
+        if action == "import":
+            if args.owner_kind == "building":
+                db.get_building(args.owner_id)
+            else:
+                db.get_unit(args.owner_id)
+            result = import_site_context_file(
+                Path(args.input_file),
+                owner_kind=args.owner_kind,
+                owner_id=args.owner_id,
+                crs=args.crs,
+                parcel_teryt_id=args.teryt,
+                notes=args.notes,
+            )
+            record = result.record
+            saved_abs: Path | None = None
+            created = False
+            if result.asset_bytes is not None and result.asset_filename is not None:
+                rel, saved_abs, sha, created = store.save_context_asset_bytes_tracked(
+                    record.context_id, result.asset_filename, result.asset_bytes
+                )
+                record = record.model_copy(update={"local_asset_path": rel, "sha256": sha})
+            try:
+                saved = db.save_site_context(record)
+            except BaseException:
+                if created and saved_abs is not None:
+                    saved_abs.unlink(missing_ok=True)
+                raise
+            print(saved.model_dump_json(indent=2))
+            return 0
+        if action == "fetch-uldk":
+            if not args.allow_network:
+                raise GeoportalNetworkDisabledError(
+                    "NETWORK_DISABLED",
+                    "Dostęp sieciowy do GUGiK/Geoportal jest domyślnie wyłączony (allow_network=False). "
+                    "Użyj --allow-network lub importu offline.",
+                )
+            if args.teryt and args.xy is not None:
+                print("BŁĄD: Podaj wyłącznie jedno z: --teryt albo --xy X Y.", file=sys.stderr)
+                return 1
+            if args.owner_kind == "building":
+                db.get_building(args.owner_id)
+            else:
+                db.get_unit(args.owner_id)
+            if args.teryt:
+                result = fetch_uldk_parcel_by_id(
+                    args.teryt,
+                    owner_kind=args.owner_kind,
+                    owner_id=args.owner_id,
+                    allow_network=True,
+                    notes=args.notes,
+                )
+            elif args.xy is not None:
+                result = fetch_uldk_parcel_by_xy(
+                    args.xy[0],
+                    args.xy[1],
+                    srid=args.srid,
+                    owner_kind=args.owner_kind,
+                    owner_id=args.owner_id,
+                    allow_network=True,
+                    notes=args.notes,
+                )
+            else:
+                print("BŁĄD: Podaj --teryt albo --xy X Y.", file=sys.stderr)
+                return 1
+            print(db.save_site_context(result.record).model_dump_json(indent=2))
+            return 0
+        if action == "fetch-ortho":
+            if not args.allow_network:
+                raise GeoportalNetworkDisabledError(
+                    "NETWORK_DISABLED",
+                    "Dostęp sieciowy do GUGiK/Geoportal jest domyślnie wyłączony (allow_network=False). "
+                    "Użyj --allow-network lub importu offline.",
+                )
+            if args.owner_kind == "building":
+                db.get_building(args.owner_id)
+            else:
+                db.get_unit(args.owner_id)
+            result = fetch_orthophoto_wms(
+                tuple(args.bbox),  # type: ignore[arg-type]
+                owner_kind=args.owner_kind,
+                owner_id=args.owner_id,
+                width_px=args.width,
+                height_px=args.height,
+                parcel_teryt_id=args.teryt,
+                allow_network=True,
+                notes=args.notes,
+            )
+            record = result.record
+            saved_abs = None
+            created = False
+            if result.asset_bytes is not None and result.asset_filename is not None:
+                rel, saved_abs, sha, created = store.save_context_asset_bytes_tracked(
+                    record.context_id, result.asset_filename, result.asset_bytes
+                )
+                record = record.model_copy(update={"local_asset_path": rel, "sha256": sha})
+            try:
+                saved = db.save_site_context(record)
+            except BaseException:
+                if created and saved_abs is not None:
+                    saved_abs.unlink(missing_ok=True)
+                raise
+            print(saved.model_dump_json(indent=2))
+            return 0
+        if action == "delete":
+            from scan2plan.property_api import cleanup_deleted_catalog_files
+
+            deleted = db.delete_site_context(args.context_id)
+            warnings = cleanup_deleted_catalog_files(store, [], [deleted])
+            for w in warnings:
+                print(f"OSTRZEŻENIE: {w}", file=sys.stderr)
+            print(f"OK: Usunięto kontekst działki '{args.context_id}'.")
+            return 0
+        print(f"BŁĄD: Nieznana akcja kontekstu '{action}'.", file=sys.stderr)
+        return 1
+    except (OSError, ValidationError, ValueError, WorkspaceError, PropertyCatalogError, GeoportalError, sqlite3.Error) as exc:
+        print(f"BŁĄD kontekstu działki: {exc}", file=sys.stderr)
+        return 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -47,7 +47,7 @@ from scan2plan.scene import (
     readable_text_angle_deg,
 )
 from scan2plan.underlay_import import MAX_UNDERLAY_PIXELS, _PILLOW_LIMIT_LOCK
-from scan2plan.validation import validate_apartment
+from scan2plan.validation import report_with_rejected_errors, validate_apartment
 
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
@@ -489,7 +489,7 @@ def export_svg(
     resolved_underlay_path: Path | None = None,
 ) -> SvgVerificationResult:
     """Export a validated Apartment (v1.0, v1.1 or v1.2) to clean vector SVG and verify it."""
-    report = validate_apartment(apartment)
+    report = report_with_rejected_errors(validate_apartment(apartment))
     if not report.is_valid:
         raise ExportBlockedError(report)
 

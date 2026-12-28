@@ -124,13 +124,35 @@ def _safe_photo_archive_path(index: int, photo_id: str) -> str:
     return f"03_zdjecia/{index:02d}_{slug}.jpg"
 
 
+_BIDI_CONTROL_CHARS = frozenset(
+    {
+        "\u200b",
+        "\u200e",
+        "\u200f",
+        "\u202a",
+        "\u202b",
+        "\u202c",
+        "\u202d",
+        "\u202e",
+        "\u2066",
+        "\u2067",
+        "\u2068",
+        "\u2069",
+        "\ufeff",
+    }
+)
+
+
 def _is_unsafe_archive_name(name: str) -> bool:
-    if not name or "\x00" in name or "\r" in name or "\n" in name or "\\" in name:
+    if not name or "\\" in name or name.startswith("/") or name.endswith("/") or _WIN_DRIVE_RE.match(name):
         return True
-    if name.startswith("/") or _WIN_DRIVE_RE.match(name):
+    if any(
+        ord(ch) < 0x20 or (0x7F <= ord(ch) <= 0x9F) or ch in _BIDI_CONTROL_CHARS
+        for ch in name
+    ):
         return True
     parts = name.split("/")
-    return ".." in parts or "." in parts
+    return "" in parts or ".." in parts or "." in parts
 
 
 def _build_readme_text(ctx: DocumentationContext, *, included_files: list[str]) -> str:
@@ -226,9 +248,12 @@ def verify_zip_package(
                 no_slip = False
                 reasons.append(f"Niedozwolona ścieżka w archiwum ZIP (Zip Slip): '{info.filename}'.")
             mode = info.external_attr >> 16
-            if stat.S_ISLNK(mode):
+            ftype = stat.S_IFMT(mode)
+            if ftype not in (0, stat.S_IFREG):
                 no_slip = False
-                reasons.append(f"Wykryto dowiązanie symboliczne POSIX w archiwum ZIP: '{info.filename}'.")
+                reasons.append(
+                    f"Wykryto niedozwolony typ pliku POSIX (mode={oct(mode)}) w archiwum ZIP: '{info.filename}'."
+                )
             if info.filename in seen_names:
                 reasons.append(f"Duplikat wpisu w archiwum ZIP: '{info.filename}'.")
             seen_names.add(info.filename)
@@ -271,7 +296,7 @@ def verify_zip_package(
         elif "manifest.json" in member_bytes:
             raw_manifest = member_bytes["manifest.json"]
             manifest_text = raw_manifest.decode("utf-8", errors="replace")
-            if host_str and host_str in manifest_text:
+            if host_str and _contains_forbidden_path(manifest_text, (host_str,)):
                 leaked_host = True
                 reasons.append("Wykryto wyciek ścieżki hosta w manifest.json.")
             try:
@@ -314,12 +339,10 @@ def verify_zip_package(
                         ):
                             exif_clean = False
                             reasons.append(f"Wykryto metadane obrazu w zdjęciu '{entry.archive_path}'.")
-                        if host_str and entry.archive_path in (
-                            "01_rzut/apartment.json",
-                            "04_raporty/validation.json",
-                            "README_PACZKI.txt",
-                        ):
-                            if host_str in data.decode("utf-8", errors="replace"):
+                        if host_str and entry.archive_path.endswith((".json", ".txt", ".svg", ".dxf")):
+                            if _contains_forbidden_path(
+                                data.decode("utf-8", errors="replace"), (host_str,)
+                            ):
                                 leaked_host = True
                                 reasons.append(f"Wykryto wyciek ścieżki hosta w '{entry.archive_path}'.")
                     manifest_verified = all_hashes_ok
@@ -331,6 +354,15 @@ def verify_zip_package(
                 draft_ok = (DRAFT_DOCUMENT_NOTICE in manifest.draft_notice) and readme_ok
                 if not draft_ok:
                     reasons.append("Brak klauzuli roboczej w manifest.json lub README_PACZKI.txt.")
+
+        # Fallback leak scan even when manifest.json is missing/invalid.
+        if host_str and not leaked_host:
+            for apath, data in member_bytes.items():
+                if apath.endswith((".json", ".txt", ".svg", ".dxf")) and _contains_forbidden_path(
+                    data.decode("utf-8", errors="replace"), (host_str,)
+                ):
+                    leaked_host = True
+                    reasons.append(f"Wykryto wyciek ścieżki hosta w '{apath}'.")
 
     return ZipVerificationResult(
         path=zip_path,
@@ -854,15 +886,68 @@ def export_diff_package(
             def _add_file(archive_path: str, file_path: Path) -> None:
                 staged_files.append((archive_path, file_path.read_bytes()))
 
-            # Strip local host paths and redact any host path embedded in labels/names.
+            # Strip local host paths and redact any host path embedded in labels/names/ids/warnings.
+            sanitized_b_pid = _redact_host_strings(diff.baseline_project_id, forbidden_strs) or "baseline"
+            sanitized_t_pid = _redact_host_strings(diff.target_project_id, forbidden_strs) or "target"
+            sanitized_warnings = tuple(
+                w.model_copy(
+                    update={
+                        "code": _redact_host_strings(w.code, forbidden_strs) or w.code,
+                        "element_id": _redact_host_strings(w.element_id, forbidden_strs) or w.element_id,
+                        "message_pl": _redact_host_strings(w.message_pl, forbidden_strs) or "",
+                    }
+                )
+                for w in diff.structural_warnings
+            )
+            sanitized_rooms = tuple(
+                r.model_copy(
+                    update={
+                        "diff_id": _redact_host_strings(r.diff_id, forbidden_strs) or r.diff_id,
+                        "baseline_id": _redact_host_strings(r.baseline_id, forbidden_strs),
+                        "target_id": _redact_host_strings(r.target_id, forbidden_strs),
+                        "baseline_name": _redact_host_strings(r.baseline_name, forbidden_strs),
+                        "target_name": _redact_host_strings(r.target_name, forbidden_strs),
+                    }
+                )
+                for r in diff.rooms
+            )
+            sanitized_walls = tuple(
+                w.model_copy(
+                    update={
+                        "diff_id": _redact_host_strings(w.diff_id, forbidden_strs) or w.diff_id,
+                        "baseline_id": _redact_host_strings(w.baseline_id, forbidden_strs),
+                        "target_id": _redact_host_strings(w.target_id, forbidden_strs),
+                    }
+                )
+                for w in diff.walls
+            )
+            sanitized_openings = tuple(
+                o.model_copy(
+                    update={
+                        "diff_id": _redact_host_strings(o.diff_id, forbidden_strs) or o.diff_id,
+                        "baseline_id": _redact_host_strings(o.baseline_id, forbidden_strs),
+                        "target_id": _redact_host_strings(o.target_id, forbidden_strs),
+                    }
+                )
+                for o in diff.openings
+            )
             sanitized_diff = diff.model_copy(
                 update={
                     "baseline_path": None,
                     "target_path": None,
+                    "baseline_project_id": sanitized_b_pid,
+                    "target_project_id": sanitized_t_pid,
                     "baseline_label": _redact_host_strings(diff.baseline_label, forbidden_strs),
                     "target_label": _redact_host_strings(diff.target_label, forbidden_strs),
-                    "baseline_name": _redact_host_strings(diff.baseline_name, forbidden_strs) or diff.baseline_project_id,
-                    "target_name": _redact_host_strings(diff.target_name, forbidden_strs) or diff.target_project_id,
+                    "baseline_name": _redact_host_strings(diff.baseline_name, forbidden_strs) or sanitized_b_pid,
+                    "target_name": _redact_host_strings(diff.target_name, forbidden_strs) or sanitized_t_pid,
+                    "coordinate_frame_warning": _redact_host_strings(
+                        diff.coordinate_frame_warning, forbidden_strs
+                    ),
+                    "rooms": sanitized_rooms,
+                    "walls": sanitized_walls,
+                    "openings": sanitized_openings,
+                    "structural_warnings": sanitized_warnings,
                 }
             )
             diff_bytes = (sanitized_diff.model_dump_json(indent=2) + "\n").encode("utf-8")

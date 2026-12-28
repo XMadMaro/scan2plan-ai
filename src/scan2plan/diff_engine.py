@@ -66,7 +66,7 @@ from scan2plan.scene import (
     _reject_bool,
     compute_apartment_bounds,
 )
-from scan2plan.validation import validate_apartment
+from scan2plan.validation import report_with_rejected_errors, validate_apartment
 
 # ---------------------------------------------------------------------------
 # Public enums & exceptions
@@ -946,9 +946,10 @@ def _opening_angle_diff_deg(a: _OpeningRecord, b: _OpeningRecord) -> float:
 def _opening_on_retained_wall(
     opening: _OpeningRecord,
     matched_host_diff: WallDiff | None,
-    baseline_wall_rec: _WallRecord | None,
-    target_wall_rec: _WallRecord | None,
+    surviving_wall_rec: _WallRecord | None,
     tolerance_m: float,
+    *,
+    both_have_poly: bool = False,
 ) -> bool:
     """Return True if an unmatched opening lies along the retained part of a matched wall."""
     if matched_host_diff is None:
@@ -968,23 +969,21 @@ def _opening_on_retained_wall(
             if spoly.distance(mid) <= tolerance_m or spoly.distance(line) <= tolerance_m:
                 return True
         return False
-    # If either side lacks wall thickness polygon, test proximity against surviving wall polygon/axis.
-    b_missing_poly = baseline_wall_rec is None or baseline_wall_rec.poly is None
-    t_missing_poly = target_wall_rec is None or target_wall_rec.poly is None
-    if b_missing_poly or t_missing_poly:
-        for rec in (baseline_wall_rec, target_wall_rec):
-            if rec is None:
-                continue
-            if rec.poly is not None:
-                if rec.poly.distance(mid) <= tolerance_m or rec.poly.distance(line) <= tolerance_m:
-                    return True
-            else:
-                axis_line = LineString(
-                    [(rec.axis_start.x, rec.axis_start.y), (rec.axis_end.x, rec.axis_end.y)]
-                )
-                if axis_line.distance(mid) <= tolerance_m:
-                    return True
-    return False
+    # If BOTH walls have thickness polygons and retained_polygons_m is empty (0% overlap), never match!
+    if both_have_poly or surviving_wall_rec is None:
+        return False
+    if surviving_wall_rec.poly is not None:
+        return bool(
+            surviving_wall_rec.poly.distance(mid) <= tolerance_m
+            or surviving_wall_rec.poly.distance(line) <= tolerance_m
+        )
+    axis_line = LineString(
+        [
+            (surviving_wall_rec.axis_start.x, surviving_wall_rec.axis_start.y),
+            (surviving_wall_rec.axis_end.x, surviving_wall_rec.axis_end.y),
+        ]
+    )
+    return bool(axis_line.distance(mid) <= tolerance_m)
 
 
 def _apartments_centroid(rooms: list[_RoomRecord]) -> Point2D | None:
@@ -1506,13 +1505,13 @@ def compare_apartments(
 ) -> ApartmentDiff:
     """Compare two validated ``Apartment`` models deterministically without mutating inputs."""
     opts = options or DiffOptions()
-    b_report = validate_apartment(baseline)
+    b_report = report_with_rejected_errors(validate_apartment(baseline))
     if not b_report.is_valid:
         raise DiffBlockedError(
             _format_blocked_message("bazowy", b_report),
             baseline_report=b_report,
         )
-    t_report = validate_apartment(target)
+    t_report = report_with_rejected_errors(validate_apartment(target))
     if not t_report.is_valid:
         raise DiffBlockedError(
             _format_blocked_message("docelowy", t_report),
@@ -1790,7 +1789,8 @@ def compare_apartments(
         matched_host = host_wd if (host_wd is not None and host_wd.matched_by != MatchMethod.NONE) else None
         b_wrec = b_wall_map.get(matched_host.baseline_id or "") if matched_host is not None else None
         t_wrec = t_wall_map.get(matched_host.target_id or "") if matched_host is not None else None
-        is_bricked = _opening_on_retained_wall(bo, matched_host, b_wrec, t_wrec, opts.tolerance_m)
+        both_poly = b_wrec is not None and b_wrec.poly is not None and t_wrec is not None and t_wrec.poly is not None
+        is_bricked = _opening_on_retained_wall(bo, matched_host, t_wrec, opts.tolerance_m, both_have_poly=both_poly)
         okind = OpeningChangeKind.BRICKED_UP if is_bricked else OpeningChangeKind.REMOVED
         od = OpeningDiff(
             diff_id=_make_diff_id("opening", okind.value, bo.opening.id),
@@ -1823,7 +1823,8 @@ def compare_apartments(
         matched_host = host_wd if (host_wd is not None and host_wd.matched_by != MatchMethod.NONE) else None
         b_wrec = b_wall_map.get(matched_host.baseline_id or "") if matched_host is not None else None
         t_wrec = t_wall_map.get(matched_host.target_id or "") if matched_host is not None else None
-        is_pierced = _opening_on_retained_wall(to, matched_host, b_wrec, t_wrec, opts.tolerance_m)
+        both_poly = b_wrec is not None and b_wrec.poly is not None and t_wrec is not None and t_wrec.poly is not None
+        is_pierced = _opening_on_retained_wall(to, matched_host, b_wrec, opts.tolerance_m, both_have_poly=both_poly)
         okind = OpeningChangeKind.PIERCED if is_pierced else OpeningChangeKind.ADDED
         od = OpeningDiff(
             diff_id=_make_diff_id("opening", okind.value, to.opening.id),
@@ -2176,8 +2177,12 @@ def build_diff_scene(
                         )
                     )
             elif wd.change_kind in (ChangeKind.UNCHANGED, ChangeKind.MODIFIED):
-                as_pt = wd.target_axis_start_m or wd.baseline_axis_start_m
-                ae_pt = wd.target_axis_end_m or wd.baseline_axis_end_m
+                if view_mode == DiffViewMode.DEMOLITION:
+                    as_pt = wd.baseline_axis_start_m or wd.target_axis_start_m
+                    ae_pt = wd.baseline_axis_end_m or wd.target_axis_end_m
+                else:
+                    as_pt = wd.target_axis_start_m or wd.baseline_axis_start_m
+                    ae_pt = wd.target_axis_end_m or wd.baseline_axis_end_m
                 if as_pt and ae_pt:
                     scene_walls.append(
                         DiffSceneWall(

@@ -266,4 +266,31 @@ describe("scan2planApi client", () => {
       code: "DOCS_DEPENDENCY_MISSING",
     });
   });
+
+  it("supports PATCH and RFC 5987 UTF-8 filename decoding for catalog endpoints", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ building_id: "b1", name: "Test" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response("{}", {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Disposition":
+              "attachment; filename=\"kopia.json\"; filename*=UTF-8''kopia_%C5%82%C3%B3d%C5%BA%0D%0A.json",
+          },
+        }),
+      );
+
+    await scan2planApi.catalogUpdateBuilding("b1", { name: "Test" });
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("PATCH");
+
+    const backup = await scan2planApi.catalogExportBackup();
+    expect(backup.filename).toBe("kopia_łódź.json");
+  });
 });

@@ -1594,3 +1594,287 @@ export interface DiffExportRequest {
   paper?: "A4" | "A3";
   include_docs?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// Local Property Catalog, Documents & Site Context (v0.8 – TASK 008D)
+// ---------------------------------------------------------------------------
+
+export type DocumentCategory =
+  | "protocol"
+  | "permit"
+  | "project"
+  | "contract"
+  | "photo_archive"
+  | "note"
+  | "other";
+
+export type OwnerKind = "building" | "unit";
+
+export type SiteContextSourceKind = "uldk" | "bdot10k" | "orthophoto" | "local_import";
+
+export type OfflineContextSourceKind = "local_import" | "bdot10k" | "orthophoto";
+
+export type SearchResultKind =
+  | "building"
+  | "unit"
+  | "inventory_file"
+  | "photo"
+  | "document"
+  | "history"
+  | "site_context";
+
+export interface BuildingCreate {
+  building_id?: string | null;
+  name: string;
+  address?: string | null;
+  city?: string | null;
+  postal_code?: string | null;
+  year_built?: number | null;
+  floors_count?: number | null;
+  parcel_teryt_id?: string | null;
+  north_angle_deg?: number | null;
+  notes?: string | null;
+}
+
+export interface BuildingUpdate {
+  name?: string | null;
+  address?: string | null;
+  city?: string | null;
+  postal_code?: string | null;
+  year_built?: number | null;
+  floors_count?: number | null;
+  parcel_teryt_id?: string | null;
+  north_angle_deg?: number | null;
+  notes?: string | null;
+}
+
+export interface BuildingRecord {
+  building_id: string;
+  name: string;
+  address: string | null;
+  city: string | null;
+  postal_code: string | null;
+  year_built: number | null;
+  floors_count: number | null;
+  parcel_teryt_id: string | null;
+  north_angle_deg: number | null;
+  notes: string | null;
+  unit_count: number;
+  document_count: number;
+  context_count: number;
+  created_at_utc: string;
+  updated_at_utc: string;
+}
+
+export interface UnitCreate {
+  unit_id?: string | null;
+  building_id: string;
+  label: string;
+  unit_number?: string | null;
+  floor_label?: string | null;
+  project_id?: string | null;
+  tags?: string[];
+  notes?: string | null;
+}
+
+export interface UnitUpdate {
+  building_id?: string | null;
+  label?: string | null;
+  unit_number?: string | null;
+  floor_label?: string | null;
+  project_id?: string | null;
+  tags?: string[] | null;
+  notes?: string | null;
+}
+
+export interface UnitRecord {
+  unit_id: string;
+  building_id: string;
+  building_name: string | null;
+  label: string;
+  unit_number: string | null;
+  floor_label: string | null;
+  project_id: string | null;
+  tags: string[];
+  notes: string | null;
+  inventory_file_count: number;
+  document_count: number;
+  photo_count: number;
+  context_count: number;
+  created_at_utc: string;
+  updated_at_utc: string;
+}
+
+export interface InventoryFileIndex {
+  relative_path: string;
+  unit_id: string | null;
+  project_id: string;
+  name: string;
+  state: ApartmentState;
+  schema_version: string;
+  room_count: number;
+  geometric_floor_area_m2: number | null;
+  has_underlay: boolean;
+  is_valid: boolean;
+  sha256: string;
+  modified_at_utc: string;
+  snapshot_count: number;
+  change_log_entry_count: number;
+  lineage_parent_path: string | null;
+  latest_event_summary_pl: string | null;
+  photo_count: number;
+  room_names: string[];
+}
+
+export interface PropertyDocumentRecord {
+  document_id: string;
+  owner_kind: OwnerKind;
+  owner_id: string;
+  title: string;
+  category: DocumentCategory;
+  relative_path: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  notes: string | null;
+  created_at_utc: string;
+}
+
+export interface PhotoIndexRecord {
+  photo_id: string;
+  linked_relative_path: string;
+  unit_id: string | null;
+  filename: string;
+  caption: string | null;
+  linked_element_kind: string;
+  linked_element_id: string | null;
+  sha256: string;
+}
+
+export interface SiteContextRecord {
+  context_id: string;
+  owner_kind: OwnerKind;
+  owner_id: string;
+  source_kind: SiteContextSourceKind;
+  verification_status: "unverified";
+  parcel_teryt_id: string | null;
+  crs: string | null;
+  north_angle_deg: number | null;
+  bbox_epsg2180: [number, number, number, number] | null;
+  bbox_wgs84: [number, number, number, number] | null;
+  centroid_lat: number | null;
+  centroid_lon: number | null;
+  geometry_geojson_json: string | null;
+  local_asset_path: string | null;
+  sha256: string | null;
+  attribution_pl: string;
+  disclaimer_pl: string;
+  fetched_at_utc: string;
+  notes: string | null;
+}
+
+export interface SearchResultItem {
+  kind: SearchResultKind;
+  entity_id: string;
+  title: string;
+  snippet: string;
+  owner_label: string | null;
+  linked_relative_path: string | null;
+  unit_id: string | null;
+  building_id: string | null;
+  rank: number;
+}
+
+export interface SearchResponse {
+  query: string;
+  engine: "fts5" | "like";
+  total: number;
+  items: SearchResultItem[];
+}
+
+export interface CatalogStats {
+  schema_version: string;
+  db_relative_path: string;
+  search_engine: "fts5" | "like";
+  building_count: number;
+  unit_count: number;
+  inventory_file_count: number;
+  linked_inventory_file_count: number;
+  document_count: number;
+  photo_count: number;
+  site_context_count: number;
+  change_event_count: number;
+  last_reindexed_at_utc: string | null;
+}
+
+export interface CatalogInventoryLink {
+  relative_path: string;
+  unit_id: string;
+}
+
+export interface CatalogBackupPayload {
+  schema_version: "1.0";
+  exported_at_utc: string;
+  buildings: BuildingRecord[];
+  units: UnitRecord[];
+  inventory_links: CatalogInventoryLink[];
+  documents: PropertyDocumentRecord[];
+  site_contexts: SiteContextRecord[];
+}
+
+export interface CatalogDeleteResponse {
+  deleted: boolean;
+  building_id?: string;
+  unit_id?: string;
+  document_id?: string;
+  context_id?: string;
+  cleanup_warnings?: string[];
+}
+
+export interface UploadDocumentRequest {
+  owner_kind: OwnerKind;
+  owner_id: string;
+  title: string;
+  category?: DocumentCategory;
+  filename: string;
+  data_base64: string;
+  notes?: string | null;
+}
+
+export interface ImportContextRequest {
+  owner_kind: OwnerKind;
+  owner_id: string;
+  filename: string;
+  data_base64: string;
+  source_kind?: OfflineContextSourceKind;
+  crs?: string | null;
+  parcel_teryt_id?: string | null;
+  attribution_pl?: string;
+  notes?: string | null;
+}
+
+export interface FetchUldkRequest {
+  owner_kind: OwnerKind;
+  owner_id: string;
+  mode: "by_id" | "by_xy";
+  teryt_id?: string | null;
+  x?: number | null;
+  y?: number | null;
+  srid?: 2180 | 4326;
+  allow_network: boolean;
+  timeout_s?: number;
+  notes?: string | null;
+}
+
+export interface FetchOrthophotoRequest {
+  owner_kind: OwnerKind;
+  owner_id: string;
+  bbox_epsg2180: [number, number, number, number];
+  width_px?: number;
+  height_px?: number;
+  parcel_teryt_id?: string | null;
+  allow_network: boolean;
+  timeout_s?: number;
+  notes?: string | null;
+}

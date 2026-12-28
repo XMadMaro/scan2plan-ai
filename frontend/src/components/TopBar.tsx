@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Building2,
   Compass,
   Download,
   FilePlus2,
@@ -34,6 +35,7 @@ interface TopBarProps {
   onOpenSaveAs: () => void;
   onOpenCloneState: () => void;
   onOpenDiff: () => void;
+  onOpenCatalog: () => void;
   onOpenDossier: () => void;
   onOpenExport: () => void;
   onOpenNewProject: () => void;
@@ -54,6 +56,7 @@ export function TopBar({
   onOpenSaveAs,
   onOpenCloneState,
   onOpenDiff,
+  onOpenCatalog,
   onOpenDossier,
   onOpenExport,
   onOpenNewProject,
@@ -202,6 +205,18 @@ export function TopBar({
         >
           <GitBranchPlus className="h-3.5 w-3.5" />
           <span className="hidden 2xl:inline">Nowy stan</span>
+        </Button>
+        <Button
+          variant="graphite"
+          size="sm"
+          data-testid="topbar-catalog-btn"
+          disabled={busy}
+          onClick={onOpenCatalog}
+          title="Kartoteka nieruchomości (budynki, lokale, dokumenty, kontekst działki)"
+          aria-label="Kartoteka"
+        >
+          <Building2 className="h-3.5 w-3.5" />
+          <span className="hidden 2xl:inline">Kartoteka</span>
         </Button>
         <Button
           variant="graphite"

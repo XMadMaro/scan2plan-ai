@@ -113,6 +113,30 @@ def readable_text_angle_deg(dx_svg: float, dy_svg: float) -> float:
     return angle
 
 
+def door_swing_cardinal_points(
+    hinge: Point2D,
+    latch: Point2D,
+    swing_n: tuple[float, float],
+    width_m: float,
+) -> list[tuple[float, float]]:
+    """Return tip plus any cardinal extrema (0/90/180/270 deg) crossed by a <=180 deg door arc."""
+    tip_x = hinge.x + swing_n[0] * width_m
+    tip_y = hinge.y + swing_n[1] * width_m
+    pts = [(tip_x, tip_y)]
+    two_pi = 2.0 * math.pi
+    a1 = math.atan2(latch.y - hinge.y, latch.x - hinge.x) % two_pi
+    a2 = math.atan2(tip_y - hinge.y, tip_x - hinge.x) % two_pi
+    ccw_span = (a2 - a1) % two_pi
+    if ccw_span <= math.pi:
+        start, span = a1, ccw_span
+    else:
+        start, span = a2, (a1 - a2) % two_pi
+    for theta in (0.0, 0.5 * math.pi, math.pi, 1.5 * math.pi):
+        if (theta - start) % two_pi <= span + 1e-12:
+            pts.append((hinge.x + math.cos(theta) * width_m, hinge.y + math.sin(theta) * width_m))
+    return pts
+
+
 def compute_apartment_bounds(
     apartment: Apartment,
     *,
@@ -163,12 +187,11 @@ def compute_apartment_bounds(
                     continue
                 raise
             if hinge_info is not None:
-                hinge, _, swing_n = hinge_info
-                tip_x = hinge.x + swing_n[0] * ogeom.width_m
-                tip_y = hinge.y + swing_n[1] * ogeom.width_m
-                if math.isfinite(tip_x) and math.isfinite(tip_y):
-                    xs.append(tip_x)
-                    ys.append(tip_y)
+                hinge, latch, swing_n = hinge_info
+                for px, py in door_swing_cardinal_points(hinge, latch, swing_n, ogeom.width_m):
+                    if math.isfinite(px) and math.isfinite(py):
+                        xs.append(px)
+                        ys.append(py)
 
     if not xs or not ys:
         raise GeometryError("Nie można wyznaczyć zakresu sceny – brak skończonych współrzędnych.")

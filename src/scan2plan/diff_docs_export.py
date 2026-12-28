@@ -252,6 +252,35 @@ def verify_diff_xlsx(path: Path, diff: ApartmentDiff) -> DiffXlsxVerificationRes
                 f"Nieprawidłowa liczba wierszy ostrzeżeń ({warning_rows} != {len(diff.structural_warnings)})."
             )
 
+        for sheet_name, expected_ids in (
+            ("Pomieszczenia", [r.diff_id for r in diff.rooms]),
+            ("Ściany", [w.diff_id for w in diff.walls]),
+            ("Otwory", [o.diff_id for o in diff.openings]),
+        ):
+            if sheet_name in wb.sheetnames:
+                ws = wb[sheet_name]
+                actual_ids = [
+                    str(ws.cell(row=4 + i, column=1).value or "")
+                    for i in range(len(expected_ids))
+                ]
+                if actual_ids != expected_ids:
+                    reasons.append(
+                        f"Niezgodne identyfikatory wierszy w arkuszu '{sheet_name}' względem ApartmentDiff."
+                    )
+
+        if "Ostrzeżenia" in wb.sheetnames:
+            ws_w = wb["Ostrzeżenia"]
+            expected_warn_keys = [(w.code, w.element_id) for w in diff.structural_warnings]
+            actual_warn_keys = [
+                (
+                    str(ws_w.cell(row=4 + i, column=1).value or ""),
+                    str(ws_w.cell(row=4 + i, column=4).value or ""),
+                )
+                for i in range(len(expected_warn_keys))
+            ]
+            if actual_warn_keys != expected_warn_keys:
+                reasons.append("Niezgodne wpisy w arkuszu 'Ostrzeżenia' względem ApartmentDiff.")
+
         return DiffXlsxVerificationResult(
             path=path,
             sheet_names=sheet_names,

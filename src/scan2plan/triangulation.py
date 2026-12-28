@@ -352,7 +352,9 @@ def reconstruct_polygon_from_measurements(
         convexity_unverified = False
     elif has_check_diagonals:
         matching_solutions = sum(1 for cand in unique_candidates if cand[0] <= check_tolerance_m)
-        convexity_unverified = matching_solutions > 1
+        convexity_unverified = (matching_solutions > 1) or (
+            n > MAX_EXHAUSTIVE_CONCAVE_VERTICES
+        )
     else:
         matching_solutions = len(unique_candidates)
         convexity_unverified = (n >= 4 and matching_solutions > 1) or (
@@ -392,10 +394,16 @@ def build_apartment_from_measurements(
         status = VerificationStatus.UNVERIFIED
     elif result.convexity_unverified:
         status = VerificationStatus.UNVERIFIED
-    elif result.check_discrepancies_m and result.within_tolerance:
+    elif (
+        result.check_discrepancies_m
+        and result.within_tolerance
+        and measurement.source
+        in {MeasurementSource.LASER_MEASUREMENT, MeasurementSource.MANUAL_MEASUREMENT}
+    ):
         status = VerificationStatus.CROSS_CHECKED
     else:
-        status = VerificationStatus.MEASURED
+        # Triangulated coordinates without an independent check diagonal or from untrusted source stay UNVERIFIED.
+        status = VerificationStatus.UNVERIFIED
 
     vertices = tuple(
         Vertex(
@@ -420,13 +428,23 @@ def build_apartment_from_measurements(
         )
         for i in range(n)
     )
+    if measurement.height_m is None:
+        height_status = VerificationStatus.UNKNOWN
+    elif measurement.source in {
+        MeasurementSource.LASER_MEASUREMENT,
+        MeasurementSource.MANUAL_MEASUREMENT,
+    }:
+        height_status = VerificationStatus.MEASURED
+    else:
+        height_status = VerificationStatus.UNVERIFIED
+
     room = Room(
         id=measurement.room_id,
         name=measurement.room_name,
         vertex_ids=tuple(v.id for v in vertices),
         height_m=measurement.height_m,
         height_source=measurement.source if measurement.height_m is not None else None,
-        height_status=status if measurement.height_m is not None else VerificationStatus.UNVERIFIED,
+        height_status=height_status,
     )
 
     apartment = Apartment(

@@ -7,9 +7,9 @@ Scan2Plan AI to lokalny (local-first) system inwentaryzacji mieszkań, cyfryzacj
 
 - Komunikacja z użytkownikiem, UI, komunikaty walidacji i dokumentacja użytkownika: **język polski**.
 - Kod, nazwy modułów, klas, funkcji, pól JSON i identyfikatorów: **język angielski**.
-- Produkt musi działać w pełni lokalnie i offline bez płatnych zewnętrznych API i bez zasobów CDN w czasie działania. Jedyny wyjątek: opcjonalne, domyślnie wyłączone funkcje Gemini z sekcji 2, bez których wszystko pozostałe działa.
+- Produkt musi działać w pełni lokalnie i offline bez płatnych zewnętrznych API i bez zasobów CDN w czasie działania. Jedyne wyjątki: opcjonalne, domyślnie wyłączone funkcje Gemini z sekcji 2 oraz opcjonalne, uruchamiane wyłącznie na wyraźne polecenie pobieranie otwartych danych `GUGiK / Geoportal` z sekcji 2, bez których wszystko pozostałe działa.
 
-## 2. Aktualny stack (etap v0.4 – Interactive Editor)
+## 2. Aktualny stack (etap v0.4–v0.8)
 - **Rdzeń geometryczny i edycja (Python 3.12, lokalne `.venv`, `pyproject.toml`, `pathlib`, UTF-8, pełne typowanie)**:
   - Pydantic v2 – wersjonowany model danych (`schema_version`: `"1.0"`, `"1.1"`, `"1.2"`), kontrakty operacji edycji i `SceneDTO`.
   - Shapely – wewnętrzne operacje geometryczne (zakaz eksponowania typów Shapely w publicznym API).
@@ -29,7 +29,11 @@ Scan2Plan AI to lokalny (local-first) system inwentaryzacji mieszkań, cyfryzacj
   - `python-docx` i `openpyxl` (opcjonalna grupa `[docs]`) – deterministyczny eksport `DOCX`/`XLSX` z ponowną weryfikacją; PDF foto i `ZIP` korzystają z istniejących `reportlab`/`pypdf`/`pillow` i biblioteki standardowej.
   - Rdzeń, edytor i testy spoza `[docs]` muszą działać bez zainstalowanej grupy `[docs]`.
 
-Nie dodawaj technologii spoza bieżącego etapu (brak Nx, SQLite/PostgreSQL, Docker, AI/LLM i audio poza zakresem v0.5 opisanym wyżej, Rust/Wasm, Tauri, BIM/IFC).
+- **Lokalny katalog nieruchomości i kontekst działki (etap v0.8, podetapy 008A–008D)**:
+  - Biblioteka standardowa Pythona `sqlite3` (`WAL`, `foreign_keys=ON`, `FTS5` z fallbackiem `LIKE`) w pliku `--workspace/catalog/scan2plan.sqlite3` jako hybrydowy katalog budynków/lokali/dokumentów/kontekstu oraz odbudowywalny indeks wyszukiwania (`Apartment` JSON `1.0–1.2`, `dossiers/`, `history/` i `snapshots/` pozostają źródłem prawdy).
+  - Otwarte dane `GUGiK / Geoportal` (`ULDK`, `BDOT10k`, ortofotomapa): 100% opcjonalne, domyślnie wyłączone (`allow_network=False`), bez płatnych kluczy API, ścisła allow-lista hostów HTTPS z walidacją redirectów, lokalny zapis w `--workspace/context/`, zawsze status `unverified` (nie zastępują pomiaru geodezyjnego ani nie modyfikują geometrii w `Apartment`).
+
+Nie dodawaj technologii spoza bieżącego etapu (brak Nx, PostgreSQL, Docker, AI/LLM i audio poza zakresem v0.5 opisanym wyżej, Rust/Wasm, Tauri, BIM/IFC).
 
 ## 3. Zasady geometrii, edycji i przyszłej migracji do Rust
 - Układ lokalny kartezjański: X w prawo, Y w górę, Z wysokość; jednostki wewnętrzne: metry, m², m³.

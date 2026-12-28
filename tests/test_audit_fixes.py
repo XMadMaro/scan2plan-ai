@@ -24,6 +24,7 @@ from scan2plan.geometry import (
 from scan2plan.models import (
     Apartment,
     BoundarySegment,
+    MeasurementSource,
     Opening,
     OpeningType,
     Point2D,
@@ -186,9 +187,9 @@ def test_critical_2_disjoint_unequal_and_tapered_wall_faces() -> None:
             BoundarySegment(id="s12", start_vertex_id="v12", end_vertex_id="v9", status=VerificationStatus.MEASURED),
         ),
         rooms=(
-            Room(id="r1", name="Salon", vertex_ids=("v1", "v2", "v3", "v4"), height_m=2.8, height_status=VerificationStatus.MEASURED),
-            Room(id="r2", name="Łazienka", vertex_ids=("v5", "v6", "v7", "v8"), height_m=2.8, height_status=VerificationStatus.MEASURED),
-            Room(id="r3", name="Kuchnia", vertex_ids=("v9", "v10", "v11", "v12"), height_m=2.8, height_status=VerificationStatus.MEASURED),
+            Room(id="r1", name="Salon", vertex_ids=("v1", "v2", "v3", "v4"), height_m=2.8, height_source=MeasurementSource.MANUAL_MEASUREMENT, height_status=VerificationStatus.MEASURED),
+            Room(id="r2", name="Łazienka", vertex_ids=("v5", "v6", "v7", "v8"), height_m=2.8, height_source=MeasurementSource.MANUAL_MEASUREMENT, height_status=VerificationStatus.MEASURED),
+            Room(id="r3", name="Kuchnia", vertex_ids=("v9", "v10", "v11", "v12"), height_m=2.8, height_source=MeasurementSource.MANUAL_MEASUREMENT, height_status=VerificationStatus.MEASURED),
         ),
         walls=(Wall(id="w_shared", face_segment_ids=("s2", "s8"), thickness_m=0.15, status=VerificationStatus.MEASURED),),
     )
@@ -224,8 +225,8 @@ def test_critical_2_disjoint_unequal_and_tapered_wall_faces() -> None:
             BoundarySegment(id="s8", start_vertex_id="v8", end_vertex_id="v5", status=VerificationStatus.MEASURED),
         ),
         rooms=(
-            Room(id="r1", name="P1", vertex_ids=("v1", "v2", "v3", "v4"), height_m=3.0, height_status=VerificationStatus.MEASURED),
-            Room(id="r2", name="P2", vertex_ids=("v5", "v6", "v7", "v8"), height_m=3.0, height_status=VerificationStatus.MEASURED),
+            Room(id="r1", name="P1", vertex_ids=("v1", "v2", "v3", "v4"), height_m=3.0, height_source=MeasurementSource.MANUAL_MEASUREMENT, height_status=VerificationStatus.MEASURED),
+            Room(id="r2", name="P2", vertex_ids=("v5", "v6", "v7", "v8"), height_m=3.0, height_source=MeasurementSource.MANUAL_MEASUREMENT, height_status=VerificationStatus.MEASURED),
         ),
         walls=(
             Wall(
@@ -508,6 +509,7 @@ def test_high_5_pdf_table_does_not_collide_with_scale_bar_or_footer(tmp_path: Pa
                 name=f"Pokój {idx + 1}",
                 vertex_ids=tuple(vids),
                 height_m=2.7,
+                height_source=MeasurementSource.MANUAL_MEASUREMENT,
                 height_status=VerificationStatus.MEASURED,
             )
         )

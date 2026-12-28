@@ -19,6 +19,7 @@ import io
 import math
 import os
 import re
+import sqlite3
 import stat
 import tempfile
 import threading
@@ -132,6 +133,19 @@ from scan2plan.pdf_export import (
     PdfVerificationError,
     export_pdf,
 )
+from scan2plan.geoportal import (
+    GeoportalError,
+    GeoportalNetworkDisabledError,
+    GeoportalResponseError,
+    GeoportalSecurityError,
+)
+from scan2plan.property_api import create_property_router
+from scan2plan.property_models import (
+    PropertyCatalogError,
+    PropertyConflictError,
+    PropertyNotFoundError,
+    PropertySecurityError,
+)
 from scan2plan.photo_pdf_export import PhotoPdfError, PhotoPdfVerificationError
 from scan2plan.scene import SceneDTO
 from scan2plan.svg_export import SvgVerificationError, export_svg
@@ -144,7 +158,7 @@ from scan2plan.underlay_import import (
     compute_file_sha256,
     import_underlay,
 )
-from scan2plan.validation import validate_apartment
+from scan2plan.validation import report_with_rejected_errors, validate_apartment
 from scan2plan.vectorization import VectorizationError, VectorizationInput
 from scan2plan.workspace import (
     MAX_PROJECT_JSON_BYTES,
@@ -701,13 +715,21 @@ class AiPreviewProposalRequest(BaseModel):
         return self
 
 
+MAX_HTTP_REQUEST_BYTES: int = 75 * 1024 * 1024  # 75 MB pre-body DoS guard
+
+
 def _sanitize_error_message(message: str, workspace_root: Path) -> str:
-    """Strip host workspace root, temp paths, and any configured API key from HTTP errors."""
+    """Strip host workspace root, Unix/Windows paths, and any configured API key from HTTP errors."""
     cleaned = message.replace(str(workspace_root), "<workspace>")
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if api_key:
         cleaned = cleaned.replace(api_key, "<redacted>")
-    return re.sub(r"/(?:tmp|var/tmp|home)/[^\s'\"]+", "<path>", cleaned)
+    cleaned = re.sub(
+        r"/(?:tmp|var|home|opt|srv|mnt|data|root|etc|usr|Users|private|run)/[^\s'\"]+",
+        "<path>",
+        cleaned,
+    )
+    return re.sub(r"[A-Za-z]:[\\/][^\s'\"]+", "<path>", cleaned)
 
 
 def _decode_base64_upload(
@@ -853,6 +875,41 @@ class _LocalSecurityMiddleware(BaseHTTPMiddleware):
                     )
 
             if request.method.upper() in _MUTATING_METHODS:
+                cl_values = request.headers.getlist("content-length")
+                if len(cl_values) > 1 and len(set(cl_values)) > 1:
+                    return _error_json(400, "INVALID_CONTENT_LENGTH", "Sprzeczne nagłówki Content-Length.")
+                raw_cl = cl_values[0] if cl_values else None
+                if raw_cl is not None:
+                    if not re.fullmatch(r"[0-9]+", raw_cl):
+                        return _error_json(400, "INVALID_CONTENT_LENGTH", "Nieprawidłowy nagłówek Content-Length.")
+                    if int(raw_cl) > MAX_HTTP_REQUEST_BYTES:
+                        return _error_json(
+                            413,
+                            "PAYLOAD_TOO_LARGE",
+                            f"Żądanie przekracza maksymalny dopuszczalny rozmiar ({MAX_HTTP_REQUEST_BYTES // (1024 * 1024)} MB).",
+                        )
+                else:
+                    # Streaming byte guard for chunked requests without Content-Length.
+                    buffered = bytearray()
+                    async for chunk in request.stream():
+                        buffered.extend(chunk)
+                        if len(buffered) > MAX_HTTP_REQUEST_BYTES:
+                            return _error_json(
+                                413,
+                                "PAYLOAD_TOO_LARGE",
+                                f"Żądanie przekracza maksymalny dopuszczalny rozmiar ({MAX_HTTP_REQUEST_BYTES // (1024 * 1024)} MB).",
+                            )
+                    body_bytes = bytes(buffered)
+                    sent = False
+
+                    async def _replay_receive() -> dict[str, Any]:
+                        nonlocal sent
+                        if not sent:
+                            sent = True
+                            return {"type": "http.request", "body": body_bytes, "more_body": False}
+                        return {"type": "http.disconnect"}
+
+                    request = Request(request.scope, receive=_replay_receive)
                 raw_ct = (request.headers.get("content-type") or "").strip().lower()
                 media_type = raw_ct.split(";", 1)[0].strip()
                 client_hdr = (request.headers.get("x-scan2plan-client") or "").strip()
@@ -926,7 +983,7 @@ def _export_bytes_for_session(
 ) -> tuple[bytes, str, str]:
     """Generate verified export artifact in a temporary directory and return (bytes, media_type, filename)."""
     apt = rec.edit_session.apartment
-    report = validate_apartment(apt)
+    report = report_with_rejected_errors(validate_apartment(apt))
     if not report.is_valid:
         raise ExportBlockedError(report)
 
@@ -1053,7 +1110,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=list(origins),
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Scan2Plan-Client"],
     )
     app.add_middleware(_LocalSecurityMiddleware, allowed_origins=origins_set)
@@ -1061,6 +1118,7 @@ def create_app(
     lock = threading.RLock()
     underlay_lock = threading.Lock()
     recording_lock = threading.Lock()
+    ffmpeg_semaphore = threading.Semaphore(2)
     transcript_flight_lock = threading.Lock()
     in_flight_transcripts: set[str] = set()
     sessions: dict[str, _SessionRecord] = {}
@@ -1129,24 +1187,24 @@ def create_app(
     @app.exception_handler(StaleRevisionError)
     async def _handle_stale(_request: Request, exc: StaleRevisionError) -> JSONResponse:
         details = exc.preview.model_dump(mode="json") if exc.preview is not None else None
-        return _error_json(409, "STALE_REVISION", str(exc), details=details)
+        return _error_json(409, "STALE_REVISION", _sanitize_error_message(str(exc), store.root), details=details)
 
     @app.exception_handler(ApprovedElementProtectedError)
     async def _handle_approved(_request: Request, exc: ApprovedElementProtectedError) -> JSONResponse:
         details = exc.preview.model_dump(mode="json") if exc.preview is not None else None
-        return _error_json(409, "APPROVED_ELEMENT_PROTECTED", str(exc), details=details)
+        return _error_json(409, "APPROVED_ELEMENT_PROTECTED", _sanitize_error_message(str(exc), store.root), details=details)
 
     @app.exception_handler(EditBlockedError)
     async def _handle_edit_blocked(_request: Request, exc: EditBlockedError) -> JSONResponse:
         details = exc.preview.model_dump(mode="json") if exc.preview is not None else None
-        return _error_json(422, "EDIT_BLOCKED", str(exc), details=details)
+        return _error_json(422, "EDIT_BLOCKED", _sanitize_error_message(str(exc), store.root), details=details)
 
     @app.exception_handler(ModelValidationBlockedError)
     async def _handle_model_invalid(_request: Request, exc: ModelValidationBlockedError) -> JSONResponse:
         return _error_json(
             422,
             "MODEL_INVALID",
-            str(exc),
+            _sanitize_error_message(str(exc), store.root),
             details=exc.report.model_dump(mode="json"),
         )
 
@@ -1161,7 +1219,7 @@ def create_app(
 
     @app.exception_handler(PdfScaleOverflowError)
     async def _handle_pdf_overflow(_request: Request, exc: PdfScaleOverflowError) -> JSONResponse:
-        return _error_json(422, "PDF_SCALE_OVERFLOW", str(exc))
+        return _error_json(422, "PDF_SCALE_OVERFLOW", _sanitize_error_message(str(exc), store.root))
 
     @app.exception_handler(PdfVerificationError)
     async def _handle_pdf_verify(_request: Request, exc: PdfVerificationError) -> JSONResponse:
@@ -1352,6 +1410,46 @@ def create_app(
             500, "DIFF_DOCX_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root)
         )
 
+    @app.exception_handler(PropertyNotFoundError)
+    async def _handle_prop_not_found(_request: Request, exc: PropertyNotFoundError) -> JSONResponse:
+        return _error_json(404, exc.code, _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(PropertyConflictError)
+    async def _handle_prop_conflict(_request: Request, exc: PropertyConflictError) -> JSONResponse:
+        return _error_json(409, exc.code, _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(PropertySecurityError)
+    async def _handle_prop_security(_request: Request, exc: PropertySecurityError) -> JSONResponse:
+        return _error_json(403, exc.code, _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(PropertyCatalogError)
+    async def _handle_prop_error(_request: Request, exc: PropertyCatalogError) -> JSONResponse:
+        return _error_json(422, exc.code, _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(GeoportalNetworkDisabledError)
+    async def _handle_geo_disabled(_request: Request, exc: GeoportalNetworkDisabledError) -> JSONResponse:
+        return _error_json(403, exc.code, _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(GeoportalSecurityError)
+    async def _handle_geo_security(_request: Request, exc: GeoportalSecurityError) -> JSONResponse:
+        return _error_json(403, exc.code, _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(GeoportalResponseError)
+    async def _handle_geo_response(_request: Request, exc: GeoportalResponseError) -> JSONResponse:
+        return _error_json(502, exc.code, _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(GeoportalError)
+    async def _handle_geo_error(_request: Request, exc: GeoportalError) -> JSONResponse:
+        return _error_json(422, exc.code, _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(sqlite3.Error)
+    async def _handle_sqlite_error(_request: Request, _exc: sqlite3.Error) -> JSONResponse:
+        return _error_json(
+            500,
+            "CATALOG_DB_ERROR",
+            "Błąd lokalnej bazy katalogu SQLite. Sprawdź integralność pliku catalog/scan2plan.sqlite3.",
+        )
+
     @app.exception_handler(ValueError)
     async def _handle_value_error(_request: Request, exc: ValueError) -> JSONResponse:
         return _error_json(
@@ -1362,11 +1460,11 @@ def create_app(
 
     @app.exception_handler(GeometryError)
     async def _handle_geometry_error(_request: Request, exc: GeometryError) -> JSONResponse:
-        return _error_json(422, "GEOMETRY_ERROR", str(exc))
+        return _error_json(422, "GEOMETRY_ERROR", _sanitize_error_message(str(exc), store.root))
 
     @app.exception_handler(PdfFontError)
     async def _handle_pdf_font(_request: Request, exc: PdfFontError) -> JSONResponse:
-        return _error_json(500, "PDF_FONT_ERROR", str(exc))
+        return _error_json(500, "PDF_FONT_ERROR", _sanitize_error_message(str(exc), store.root))
 
     @app.exception_handler(RequestValidationError)
     async def _handle_req_validation(_request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -2007,7 +2105,15 @@ def create_app(
                 rel_path = store.to_relative_posix(src_path)
 
             try:
-                recording = prepare_recording(store, rel_path)
+                if not ffmpeg_semaphore.acquire(blocking=False):
+                    raise WorkspaceConflictError(
+                        "FFMPEG_BUSY",
+                        "Zbyt wiele równoległych dekodowań audio. Spróbuj ponownie za chwilę.",
+                    )
+                try:
+                    recording = prepare_recording(store, rel_path)
+                finally:
+                    ffmpeg_semaphore.release()
                 tid = transcript_id_for(recording)
                 existing = store.transcript_path(tid).exists()
             except BaseException:
@@ -2051,7 +2157,15 @@ def create_app(
     def transcribe_endpoint(req: TranscribeRequest) -> TranscribeResponse:
         # Validate provider/API key BEFORE touching or decoding the recording (same order as CLI 005B).
         transcriber = _make_transcriber(req.model)
-        recording = prepare_recording(store, req.relative_path)
+        if not ffmpeg_semaphore.acquire(blocking=False):
+            raise WorkspaceConflictError(
+                "FFMPEG_BUSY",
+                "Zbyt wiele równoległych dekodowań audio. Spróbuj ponownie za chwilę.",
+            )
+        try:
+            recording = prepare_recording(store, req.relative_path)
+        finally:
+            ffmpeg_semaphore.release()
         tid = transcript_id_for(recording)
         tpath = store.transcript_path(tid)
         rel_tpath = store.to_relative_posix(tpath)
@@ -2212,6 +2326,15 @@ def create_app(
             build_session_response=_build_session_response,
             sanitize_download_stem=_sanitize_download_stem,
             model_blocked_error_cls=ModelValidationBlockedError,
+        )
+    )
+
+    # Property catalog, document vault & site context (v0.8 – TASK 008C)
+    app.include_router(
+        create_property_router(
+            store=store,
+            lock=lock,
+            decode_base64_upload=_decode_base64_upload,
         )
     )
 

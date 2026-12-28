@@ -421,6 +421,23 @@ def _find_approved_violations(
                 f"Odblokuj ją osobną operacją 'set_verification_status'.",
             )
 
+    # 3b. Indirectly protect APPROVED face segments when their parent Wall changes.
+    for wid, bwall in before_walls.items():
+        awall = after_walls.get(wid)
+        if awall == bwall:
+            continue
+        for sid in bwall.face_segment_ids:
+            bseg = before_segs.get(sid)
+            if bseg is not None and bseg.status == VerificationStatus.APPROVED:
+                _add(
+                    "segment",
+                    sid,
+                    True,
+                    f"Odcinek licowy '{sid}' ściany '{wid}' posiada status 'approved' i zostałby "
+                    f"naruszony pośrednio przez zmianę ściany. Odblokuj go osobną operacją "
+                    f"'set_verification_status'.",
+                )
+
     # 4. Openings
     for oid, bop in before_ops.items():
         if bop.status != VerificationStatus.APPROVED:

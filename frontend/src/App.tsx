@@ -1,6 +1,7 @@
 import { AlertCircle, CheckCircle2, FilePlus2, FolderOpen, X } from "lucide-react";
 import * as React from "react";
 import { BottomDock, type BottomTabId } from "@/components/BottomDock";
+import { CatalogDialog } from "@/components/CatalogDialog";
 import { CloneStateDialog } from "@/components/CloneStateDialog";
 import {
   ExportDialog,
@@ -91,6 +92,7 @@ export function App() {
   const [cloneStateOpen, setCloneStateOpen] = React.useState(false);
   const [cloneStateError, setCloneStateError] = React.useState<string | null>(null);
   const [diffOpen, setDiffOpen] = React.useState(false);
+  const [catalogOpen, setCatalogOpen] = React.useState(false);
   const [diffInitialBaseline, setDiffInitialBaseline] = React.useState<DiffSourceRef | null>(null);
   const [diffInitialTarget, setDiffInitialTarget] = React.useState<DiffSourceRef | null>(null);
   const [changeLog, setChangeLog] = React.useState<ProjectChangeLog | null>(null);
@@ -143,6 +145,7 @@ export function App() {
     dossierOpen ||
     cloneStateOpen ||
     diffOpen ||
+    catalogOpen ||
     saveAsOpen ||
     conflictOpen ||
     wizardOpen ||
@@ -836,6 +839,7 @@ export function App() {
           setCloneStateError(null);
           setCloneStateOpen(true);
         }}
+        onOpenCatalog={() => setCatalogOpen(true)}
         onOpenDiff={() => {
           setDiffInitialBaseline(null);
           setDiffInitialTarget(null);
@@ -1097,6 +1101,12 @@ export function App() {
         initialBaseline={diffInitialBaseline}
         initialTarget={diffInitialTarget}
         onNotice={(kind, message) => setNotice({ kind, message })}
+      />
+
+      <CatalogDialog
+        open={catalogOpen}
+        onOpenChange={setCatalogOpen}
+        onOpenProject={(relPath) => handleRequestSelectProject(relPath)}
       />
 
       <SaveAsDialog
