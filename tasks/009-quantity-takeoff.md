@@ -1,6 +1,6 @@
 # TASK 009 – Quantity Takeoff (v0.9)
 
-**Status:** **`REVIEW`** — **009A `ZATWIERDZONY`**, **009B `ZATWIERDZONY`**, **009C `ZATWIERDZONY`**, **009D** (`REVIEW` — re-audyt `ZATWIERDZALNE`, live UI PASS).
+**Status:** **`ZATWIERDZONY`** (`0.9.0`) — **009A `ZATWIERDZONY`**, **009B `ZATWIERDZONY`**, **009C `ZATWIERDZONY`**, **009D `ZATWIERDZONY`** (re-audyty `79e3bed9` + `af5d9a42`: `ZATWIERDZALNE`, `929 pytest`, `59 Vitest`, live UI PASS).
 
 ## 1. Cel etapu v0.9
 Deterministyczny przedmiar ilościowy (`Quantity Takeoff`) oparty na istniejącym rdzeniu geometrycznym (`calculate_apartment_metrics()`), silniku różnicowym (`compare_apartments()`) i wzorcu eksportu `XLSX` z `v0.6`:
@@ -22,7 +22,7 @@ Deterministyczny przedmiar ilościowy (`Quantity Takeoff`) oparty na istniejący
 | **009A** | `takeoff_models.py`, `takeoff_engine.py`, `tests/test_takeoff_engine.py`, `tests/test_takeoff_properties.py` (`Hypothesis`), `ruff`, re-audyt read-only `ZATWIERDZALNE` | `ZATWIERDZONY` |
 | **009B** | `takeoff_xlsx_export.py` (5 arkuszy + `verify_takeoff_xlsx()`) + eksport `JSON`/`CSV` (UTF-8 BOM), testy (bez `[docs]`, formula injection, `None`, `REJECTED`), audyt read-only | `ZATWIERDZONY` |
 | **009C** | `workspace.py` (`takeoffs/` + wykluczenie w `property_db.py`), `takeoff_api.py` (`APIRouter`), integracja `api.py` i CLI `takeoff`, testy, audyt read-only | `ZATWIERDZONY` |
-| **009D** | Lazy-loaded `TakeoffDialog.tsx` (`React.lazy`, obniżenie głównego chunka `< 500 kB`), `TopBar.tsx`, `App.tsx`, `types/api.ts`, `lib/api.ts`, `lib/labels.ts`, `Vitest`/`tsc`/`vite build`, live w przeglądarce, audyt read-only | `REVIEW` |
+| **009D** | Lazy-loaded `TakeoffDialog.tsx` (`React.lazy` + `LazyErrorBoundary`, główny chunk `< 500 kB`), `TopBar.tsx`, `App.tsx`, `types/api.ts`, `lib/api.ts`, `lib/labels.ts`, `59 Vitest`/`929 pytest`/`tsc`/`vite build`, live w przeglądarce, re-audyty read-only `ZATWIERDZALNE` | `ZATWIERDZONY` |
 
 ## 4. Stałe zasady wiarygodności danych i bezpieczeństwa
 - Brak `room.height_m` lub `opening.height_m` → zależne pozycje zostają `None` (`brak danych`); sumy końcowe używają gardu kompletności (nigdy `0` zamiast `None`).

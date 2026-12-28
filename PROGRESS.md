@@ -1,8 +1,8 @@
 # PROGRESS.md – Scan2Plan AI
 
-- **Aktualna wersja**: **v0.8 – Property Management** (`ZATWIERDZONY` — `008A–008D` zatwierdzone przez użytkownika, niezacommitowane wraz z `v0.7.1`; `v0.7` w `d183494`/`9e79ec1`; `v0.6` w `d7403cb`; `v0.5` w `4f1addc`; `v0.4.0` w release `0.4.0`).
+- **Aktualna wersja**: **v0.9 – Quantity Takeoff** (`ZATWIERDZONY` — `0.9.0`, `009A–009D` zatwierdzone przez użytkownika, commit `725ce25`; `v0.8.0` w `d1a875f`/`78402ec`; `v0.7` w `d183494`/`9e79ec1`; `v0.6` w `d7403cb`; `v0.5` w `4f1addc`; `v0.4.0` w release `0.4.0`).
 - **Pełna historia sesji v0.1–v0.6**: [docs/archive/PROGRESS_v01_v06.md](docs/archive/PROGRESS_v01_v06.md) (zachowana bezstratnie).
-- **Wersja pakietu**: `0.8.0` w `pyproject.toml`, `src/scan2plan/__init__.py`, `frontend/package.json` i `frontend/package-lock.json` (podbite z `0.4.0`).
+- **Wersja pakietu**: `0.9.0` w `pyproject.toml`, `src/scan2plan/__init__.py`, `frontend/package.json` i `frontend/package-lock.json` (podbite z `0.8.0`).
 
 ## Ukończone etapy
 - **v0.1 – Geometry Core** (`schema_version="1.0"`, `UKOŃCZONY – REVIEW`): model pojedynczego pokoju, walidacja, DXF R2010, poglądowy PDF, CLI, `Hypothesis`.
@@ -107,7 +107,7 @@
   - Audyt `c69a35b5`: runda 1 `BLOKUJE` (`1 HIGH`, `3 MEDIUM`, `10 LOW`) → poprawione `#1–#11` + testy → re-audyt **`ZATWIERDZALNE`**.
   - Pozostały backlog `LOW` (nieblokujący): brak lokalnego refa przed `onBusyChange(true)` w handlerach `SiteContextTab`, jawny reset `docOwnerId`/`ctxOwnerId`/`tab`/`searchKind`/`docCategoryFilter` przy otwarciu modalu, notacja wykładnicza `formatAngleInput` dla kątów `< 1e-6`, próg `1280px` w `TopBar` przy 4 znacznikach jednocześnie, `pointer-events-none` na linku `Pobierz` przy `busy`, oraz `geoportal.py:864, 1013` / `property_api.py:219-229` z audytu.
 
-## W toku: v0.9 – Quantity Takeoff (`tasks/009-quantity-takeoff.md`, decyzje `AAA`)
+## Zakończony: v0.9 – Quantity Takeoff (`ZATWIERDZONY`, `0.9.0`, `tasks/009-quantity-takeoff.md`, decyzje `AAA`)
 - **`009A` (`ZATWIERDZONY` — re-audyt read-only `ZATWIERDZALNE`, `4205676a`)**:
   - `src/scan2plan/takeoff_models.py`: kontrakty Pydantic v2 (`TakeoffProfile`, `RoomFinishSpec`, `WasteRates` z domyślnym `0%` + `PRESET_TYPICAL_WASTE`, `QuantityValue` z walidatorem spójności `net`/`gross`, `NormAreaIndicators`, `RoomTakeoff`, `MaterialSummaryLine`, `DemolitionTakeoffItem`, `TakeoffReport`), brak cen w modelu, ścisłe `StrictFloat`/`StrictInt` (bez `bool`/`NaN`/`Inf`).
   - `src/scan2plan/takeoff_engine.py`: deterministyczny silnik reużywający `calculate_apartment_metrics()` i `compare_apartments()`: podłogi, sufity płaskie (2.5D bez skosów), tynki/malowanie (`exact_net` oraz próg `knr_threshold`), dokładne przecięcie otworów z pasem płytek i malowania, listwy przypodłogowe (`DOOR`/`PASSAGE`/`WINDOW` z `sill_height_m == 0`, ostrzeżenie przy braku parapetu), wskaźniki norm `PN-70/B-02365`/`PN-ISO 9836` (`2.20 / 1.90 / 1.40`), konserwatywny `structural_type` (`LOAD_BEARING > UNKNOWN > OTHER > PARTITION`) dla `PIERCED`/`BRICKED_UP`, wymagany `baseline` przy `diff`, odliczanie otworów z objętości ścian `REMOVED`/`ADDED`, `_checked_non_negative()`.
@@ -132,7 +132,7 @@
   - Audyt `282b873f`: runda 1 **`ZATWIERDZALNE`** (`0 HIGH`, `1 MEDIUM`, `5 LOW`) → poprawiono `MEDIUM` (`api.py:1414-1425`) i kluczowe `LOW` + testy → delta re-audyt **`ZATWIERDZALNE`**.
   - Pozostały backlog `LOW` (nieblokujący): redundantny `takeoff_lock` po `lock`, plik 0 B w `takeoffs/` zwraca `None` (spójnie z `dossiers/`/`history/`), brak `fsync` katalogu rodzica w `_write_atomic`, `load_and_validate_json` w CLI dla `input_file`/`--baseline` bez `O_NOFOLLOW`/limitu bajtów, brak osobnych testów dla `baseline` typu `session`/`snapshot` i limitu `2 MB` `--profile`.
 
-- **`009D` (`REVIEW` — re-audyt read-only `ZATWIERDZALNE`, `79e3bed9`, live UI PASS)**:
+- **`009D` (`ZATWIERDZONY` — re-audyty read-only `ZATWIERDZALNE`, `79e3bed9` + `af5d9a42`, live UI PASS)**:
   - `frontend/src/types/api.ts`, `frontend/src/lib/labels.ts`, `frontend/src/lib/api.ts`: kontrakty TS 1:1 z `takeoff_models.py`/`takeoff_api.py`, etykiety i stałe PL (`DRAFT_TAKEOFF_NOTICE_PL`, `FLAT_CEILING_NOTE_PL`, `HEIGHT_NORM_NOTE_PL`, `STRUCTURAL_TAKEOFF_DISCLAIMER_PL`, `DEFAULT_WASTE_RATES`, `TYPICAL_WASTE_PRESET`), metody `getTakeoffProfile`, `updateTakeoffProfile`, `calculateTakeoff`, `exportTakeoff`.
   - `frontend/src/components/TakeoffDialog.tsx`: szeroki modal `Przedmiar ilościowy (Quantity Takeoff)` (3 zakładki: `Wykończenia i reguły`, `Powierzchnie i materiały`, `Rozbiórki i nowe`), czysty przedmiar bez cen jednostkowych, domyślny zapas `0%` + preset 1-kliknięciem (`+10/+7/+10/+5/+5/+5%`), tryb `exact_net`/`knr_threshold`, czyszczenie/ignorowanie wyłączonych pól (`tile_height_m` poza `tiles`, `deductionThreshold` w `exact_net`), zachowanie `unknownRoomFinishesRef`, `brak danych` dla `null`, pełne polskie `structural_warnings` także na zakładce `Rozbiórki i nowe`, detale `EXPORT_BLOCKED`, inline komunikat `501 DOCS_DEPENDENCY_MISSING` (`pip install -e ".[docs]"`) z działającym `CSV`/`JSON`, `busyRef`/`loadSeqRef`/`sceneRoomsRef`.
   - `frontend/src/components/TopBar.tsx`, `frontend/src/App.tsx`: przycisk `Przedmiar` (`data-testid="topbar-takeoff-btn"`, `hidden 2xl:inline`), `takeoffOpen` w `anyDialogOpen` i resetowane w `openProjectNow`/`handleCloneState`/`Wizard`, lazy-loading (`React.lazy` + `Suspense`) dla `TakeoffDialog`, `CatalogDialog`, `DiffPanel`, `DossierDialog` i `NewProjectWizard`.
@@ -149,4 +149,4 @@
     - Pozostałe nieblokujące `LOW` z rundy 2 `af5d9a42`: `takeoff-baseline-select`/`Tabs` bez `|| !profileLoaded`, brak asercji na baner `reportStale` i spóźnioną odpowiedź `exportTakeoff`, `Suspense fallback={null}` przy `anyDialogOpen === true`, fire-and-forget `closeSession` bez `keepalive: true`.
 
 ## Następny krok
-- Decyzja użytkownika: (1) zgoda na usunięcie przypadkowego katalogu głównego `node_modules/` (tylko `.vite`), (2) zatwierdzenie **`009D`** / **`v0.9 – Quantity Takeoff`** (`REVIEW` → `ZATWIERDZONY`) i podbicie wersji w `pyproject.toml` do `0.9.0`, (3) lokalny commit (`feat(takeoff)` + `chore: bump version to 0.9.0`) i ewentualny push na `origin/main`, następnie start **`v1.0 – Business Pilot`**.
+- Etap **`v0.9 – Quantity Takeoff` (`0.9.0`)** zatwierdzony i zacommitowany lokalnie (opcjonalny `git push origin main`); następny etap: **`v1.0 – Business Pilot`**.
