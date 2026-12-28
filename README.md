@@ -163,7 +163,7 @@ python -m scan2plan takeoff target.json --baseline baseline.json --preset-waste 
 python -m scan2plan takeoff target.json --format csv -o output/przedmiar.csv
 ```
 
-## Pilotaż mieszkań – Business Pilot (etap v1.0 `REVIEW`)
+## Pilotaż mieszkań – Business Pilot (etap v1.0 `ZATWIERDZONY`)
 
 Lokalny moduł do przeprowadzenia i raportowania pilotażu na rzeczywistych mieszkaniach (dalmierz laserowy + Android, bez wymogu LiDAR): sidecar `pilots/<case_id>.json` poza modelem `Apartment` (`1.0–1.2`), checklista terenowa, próbki kontrolne (`±20 mm` informacyjnie), porównanie z modelem referencyjnym (`±1,0%` pow. informacyjnie), rejestr czasu pracy (oszczędności liczone wyłącznie dla wpisów z jawnie podanym `baseline_minutes` + `baseline_source`, bez stawek PLN) oraz uwagi architekta/inspektora. Przycisk **„Pilot”** w górnym pasku edytora (lazy-loaded) otwiera 4-zakładkowy dialog z eksportem `PDF`, `CSV` (UTF-8 BOM), `JSON` i opcjonalnego `XLSX` (`[docs]`). Protokół terenowy: [docs/pilot_protocol_pl.md](docs/pilot_protocol_pl.md).
 
@@ -172,7 +172,7 @@ python -m scan2plan pilot init --workspace examples --case-id lokal_1 --title "M
 python -m scan2plan pilot report --workspace examples --format pdf -o output/raport_pilotazowy.pdf
 ```
 
-## Ograniczenia (stan po v1.0 `REVIEW`)
+## Ograniczenia (stan po v1.0 `1.0.0` `ZATWIERDZONY`)
 - Etapy **v0.4 (`0.4.0`, `004A–004D`)**, **v0.5 (`005A–005D`)**, **v0.6 (`006A–006D`)**, **v0.7 (`007A–007D`)**, **v0.8 (`0.8.0`, `008A–008D`)** i **v0.9 (`0.9.0`, `009A–009D`)** są ukończone i zatwierdzone. Kreator nie dodaje ścian fizycznych ani otworów (robi się to w edytorze po utworzeniu projektu). Format `HEIC`/`HEIF` nie jest obsługiwany (konwertuj do JPG/PNG/WEBP).
 - Elementy odrysowane z podkładu mają zawsze stan `archival` i status `unverified`; kreator nie nadaje statusu `approved`.
 - Serwer jest przeznaczony wyłącznie do pracy lokalnej (`127.0.0.1` / `localhost` / `::1`) — bez warstwy autoryzacji nie należy wystawiać go bezpośrednio na publiczny internet.

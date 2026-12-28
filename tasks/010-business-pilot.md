@@ -1,6 +1,6 @@
 # TASK 010 – Business Pilot (v1.0)
 
-**Status:** **`REVIEW`** — **`010A–010D` zaimplementowane i zweryfikowane** (`ruff`: `All checks passed!`, `947 pytest`, `61 Vitest`, `tsc` `0`, `vite build`: `447.67 kB < 500 kB`, live UI `10/10 PASS`, re-audyt read-only runda 2 `0272b2dc`: **`ZATWIERDZALNE`**).
+**Status:** **`ZATWIERDZONY`** (`1.0.0`) — **`010A–010D` zatwierdzone przez użytkownika** (`ruff`: `All checks passed!`, `947 pytest`, `61 Vitest`, `tsc` `0`, `vite build`: `447.67 kB < 500 kB`, live UI `10/10 PASS`, re-audyt read-only runda 2 `0272b2dc`: **`ZATWIERDZALNE`**).
 
 ## 1. Cel etapu v1.0
 Deterministyczny, w 100% lokalny (offline) moduł pilotażowy do przeprowadzenia, zmierzenia i zaraportowania rzeczywistego pilotażu **Scan2Plan AI** na prawdziwych mieszkaniach (**dalmierz laserowy + Android**, bez wymogu LiDAR), a następnie z udziałem architekta i inspektora.
@@ -21,10 +21,10 @@ Realizuje oba punkty z `ROADMAP.md`:
 
 | Podetap | Zakres | Status |
 |---|---|---|
-| **010A** | `pilot_models.py`, `pilot_engine.py`, `tests/test_pilot_engine.py`, `tests/test_pilot_properties.py` (`Hypothesis`), `ruff` | `REVIEW` |
-| **010B** | `pilot_export.py` (`JSON`/`CSV`/`PDF` + opcjonalny `XLSX` `[docs]`), `docs/pilot_protocol_pl.md`, `tests/test_pilot_exports.py` | `REVIEW` |
-| **010C** | `workspace.py` (`pilots/`), `pilot_api.py` (`APIRouter /api/pilots`), integracja `api.py`/`cli.py`, `tests/test_pilot_api.py`, `tests/test_cli_pilot.py` | `REVIEW` |
-| **010D** | Lazy-loaded `PilotDialog.tsx`, `TopBar.tsx`, `App.tsx`, `types/api.ts`, `lib/api.ts`, `lib/labels.ts`, `PilotDialog.test.tsx`, `tsc`/`Vitest`/`vite build`, live UI `10/10 PASS`, re-audyt read-only `ZATWIERDZALNE` | `REVIEW` |
+| **010A** | `pilot_models.py`, `pilot_engine.py`, `tests/test_pilot_engine.py`, `tests/test_pilot_properties.py` (`Hypothesis`), `ruff` | `ZATWIERDZONY` |
+| **010B** | `pilot_export.py` (`JSON`/`CSV`/`PDF` + opcjonalny `XLSX` `[docs]`), `docs/pilot_protocol_pl.md`, `tests/test_pilot_exports.py` | `ZATWIERDZONY` |
+| **010C** | `workspace.py` (`pilots/`), `pilot_api.py` (`APIRouter /api/pilots`), integracja `api.py`/`cli.py`, `tests/test_pilot_api.py`, `tests/test_cli_pilot.py` | `ZATWIERDZONY` |
+| **010D** | Lazy-loaded `PilotDialog.tsx`, `TopBar.tsx`, `App.tsx`, `types/api.ts`, `lib/api.ts`, `lib/labels.ts`, `PilotDialog.test.tsx`, `tsc`/`Vitest`/`vite build`, live UI `10/10 PASS`, re-audyt read-only `ZATWIERDZALNE` | `ZATWIERDZONY` |
 
 ## 4. Stałe zasady wiarygodności i bezpieczeństwa
 - Brak wartości wejściowej → `None` (`brak danych`), nigdy `0.0`.

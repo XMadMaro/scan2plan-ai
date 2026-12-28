@@ -1,8 +1,8 @@
 # PROGRESS.md – Scan2Plan AI
 
-- **Aktualna wersja**: **v1.0 – Business Pilot** (`REVIEW` — `010A–010D` zaimplementowane i zweryfikowane, niezacommitowane; `v0.9.0` w `725ce25`/`998b995`; `v0.8.0` w `d1a875f`/`78402ec`; `v0.7` w `d183494`/`9e79ec1`; `v0.6` w `d7403cb`; `v0.5` w `4f1addc`; `v0.4.0` w release `0.4.0`).
+- **Aktualna wersja**: **v1.0 – Business Pilot** (`ZATWIERDZONY` — `1.0.0`, `010A–010D` zatwierdzone przez użytkownika, commit `26fdc34`; `v0.9.0` w `725ce25`/`998b995`; `v0.8.0` w `d1a875f`/`78402ec`; `v0.7` w `d183494`/`9e79ec1`; `v0.6` w `d7403cb`; `v0.5` w `4f1addc`; `v0.4.0` w release `0.4.0`).
 - **Pełna historia sesji v0.1–v0.6**: [docs/archive/PROGRESS_v01_v06.md](docs/archive/PROGRESS_v01_v06.md) (zachowana bezstratnie).
-- **Wersja pakietu**: `0.9.0` w `pyproject.toml`, `src/scan2plan/__init__.py`, `frontend/package.json` i `frontend/package-lock.json` (podbite z `0.8.0`).
+- **Wersja pakietu**: `1.0.0` w `pyproject.toml`, `src/scan2plan/__init__.py`, `frontend/package.json` i `frontend/package-lock.json` (podbite z `0.9.0`).
 
 ## Ukończone etapy
 - **v0.1 – Geometry Core** (`schema_version="1.0"`, `UKOŃCZONY – REVIEW`): model pojedynczego pokoju, walidacja, DXF R2010, poglądowy PDF, CLI, `Hypothesis`.
@@ -148,8 +148,8 @@
     - Pełna bramka po ostatnich poprawkach: `ruff check` na 9 nowych plikach `v0.9` — **`All checks passed!`** (globalny `ruff check src tests`: `140` starszych uwag spoza `v0.9`), pełny `pytest -q` — **`929 passed, 5 warnings in 247.50s`**, `tsc -b --noEmit` — **`0` błędów**, pełny `Vitest` `--maxWorkers=2` — **`12/12` plików, `59 passed in 23.19s`** (zero nieobsłużonych błędów), `vite build` — **`dist/assets/index-uPPG_EMQ.js`: `444.55 kB`** (`gzip: 127.03 kB`, brak ostrzeżeń `> 500 kB`).
     - Pozostałe nieblokujące `LOW` z rundy 2 `af5d9a42`: `takeoff-baseline-select`/`Tabs` bez `|| !profileLoaded`, brak asercji na baner `reportStale` i spóźnioną odpowiedź `exportTakeoff`, `Suspense fallback={null}` przy `anyDialogOpen === true`, fire-and-forget `closeSession` bez `keepalive: true`.
 
-## W toku (`REVIEW`): v1.0 – Business Pilot (`tasks/010-business-pilot.md`)
-- **`010A–010D` (`REVIEW` — re-audyt read-only runda 2 `0272b2dc`: `ZATWIERDZALNE`, live UI `10/10 PASS`)**:
+## Zakończony: v1.0 – Business Pilot (`ZATWIERDZONY`, `1.0.0`, `tasks/010-business-pilot.md`)
+- **`010A–010D` (`ZATWIERDZONY` — re-audyt read-only runda 2 `0272b2dc`: `ZATWIERDZALNE`, live UI `10/10 PASS`)**:
   - `src/scan2plan/pilot_models.py`, `src/scan2plan/pilot_engine.py`: sidecar `PilotCase` (`schema_version="1.0"`, zero mutacji `Apartment` `1.0–1.2`), progi informacyjne `±20 mm` / `±1,0%`, wymagane `baseline_source` przy `baseline_minutes`, parowane oszczędności czasu (bez stawek PLN), reużycie `compare_apartments()`, blokada `ready_for_rollout_review` przy niesparowanych pokojach / `draft` / `archived` / pustej checkliście / 0 próbek / 0 czasów.
   - `src/scan2plan/pilot_export.py`, `docs/pilot_protocol_pl.md`: zweryfikowane eksporty `JSON`, `CSV` (UTF-8 BOM, formula-injection guard), `PDF` (ReportLab + `pypdf`, polskie etykiety, `DRAFT`/`RAPORT PILOTAŻOWY`, `expected_cases`), opcjonalny `XLSX` (`[docs]`, 5 arkuszy, `is_formula_injection_risk`, `cell.data_type="s"`), 1-stronicowy protokół terenowy pod Android + dalmierz laserowy.
   - `src/scan2plan/workspace.py`, `src/scan2plan/pilot_api.py`, `src/scan2plan/api.py`, `src/scan2plan/cli.py`: katalog sidecar `pilots/` (`_PROJECT_LIST_EXCLUDED_DIRS`, `_file_lock`, nazwy Windows, ścisłe `.json`, kolizje wielkości liter, guard symlinków), `APIRouter /api/pilots` (sanityzacja `warnings_pl`, zachowanie `created_at_utc` na `PUT`, deduplikacja `case_ids`, fail-fast `501 DOCS_DEPENDENCY_MISSING`), podkomendy CLI `scan2plan pilot {init,list,log-time,add-sample,check,feedback,evaluate,report}`.
@@ -159,4 +159,4 @@
   - Nieblokujący backlog `LOW` (runda 2 `0272b2dc`): guard `isDirty` w `handleCreate` i przed eksportem niezapisanego `draftCase`, pełna sanityzacja ścieżek `/home|tmp|var` w `_sanitize_warning()` i `PilotEvaluationError`, ciaśniejszy `TopBar` przy obu badge'ach naraz na `1280px`/`1536px`, limit 12 uwag w PDF, brak edycji inline wierszy / UI dla `tolerances`/`notes`/`participants`, brak optymistycznego locka na `PUT`, izolacja błędów w `_eval_case` (`cli.py`), dodatkowe testy edge-case.
 
 ## Następny krok
-- Realny dry-run 1 mieszkania wg `docs/pilot_protocol_pl.md` (Android + dalmierz laserowy) oraz zatwierdzenie **`v1.0 – Business Pilot`** (`REVIEW` → `ZATWIERDZONY`, podbicie wersji do `1.0.0`, opcjonalny commit/push), następnie **`v1.2 – Android and non-LiDAR devices`** (`v1.1` iOS LiDAR odłożone).
+- Etap **`v1.0 – Business Pilot` (`1.0.0`)** zatwierdzony i zacommitowany lokalnie (opcjonalny `git push origin main`); zalecany realny dry-run 1 mieszkania wg `docs/pilot_protocol_pl.md` (Android + dalmierz laserowy), następnie **`v1.2 – Android and non-LiDAR devices`** (`v1.1` iOS LiDAR odłożone).

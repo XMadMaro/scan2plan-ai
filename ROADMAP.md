@@ -1,6 +1,6 @@
 # ROADMAP.md – Scan2Plan AI
 
-Aktualny etap: **v1.0 – Business Pilot** (`REVIEW` — `010A–010D` zweryfikowane, re-audyt `ZATWIERDZALNE`; v0.9 `0.9.0` `ZATWIERDZONY`, v0.8 `0.8.0` `ZATWIERDZONY`, v0.7.1 `ZATWIERDZONY`, v0.7 `ZATWIERDZONY`, v0.6 `ZATWIERDZONY`, v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
+Aktualny etap: **v1.0 – Business Pilot** (`ZATWIERDZONY` — `1.0.0`, `010A–010D ZATWIERDZONY`; v0.9 `0.9.0` `ZATWIERDZONY`, v0.8 `0.8.0` `ZATWIERDZONY`, v0.7.1 `ZATWIERDZONY`, v0.7 `ZATWIERDZONY`, v0.6 `ZATWIERDZONY`, v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
 
 ## v0.1 – Geometry Core `[UKOŃCZONY – REVIEW]`
 - Python 3.12, Pydantic v2, JSON, Shapely.
@@ -70,11 +70,11 @@ Aktualny etap: **v1.0 – Business Pilot** (`REVIEW` — `010A–010D` zweryfiko
 - Powierzchnie podłóg, sufitów i ścian netto (po odjęciu otworów).
 - Zestawienia materiałów (tynki, malowanie, płytki, listwy, rozbiórki) i przedmiary XLSX.
 
-## v1.0 – Business Pilot `[REVIEW]`
-- **010A `[REVIEW]`**: `pilot_models.py`, `pilot_engine.py` (reużycie `compare_apartments()`, progi informacyjne `±20 mm` / `±1,0%`, oszczędności wyłącznie dla parowanego podzbioru z `baseline_minutes` + `baseline_source`, brak stawek PLN), `test_pilot_engine.py`, `test_pilot_properties.py` (`Hypothesis`).
-- **010B `[REVIEW]`**: `pilot_export.py` (`JSON`/`CSV` UTF-8 BOM/`PDF` ReportLab+`pypdf`/opcjonalny `XLSX` `[docs]`, polskie etykiety, formula-injection guard, `DRAFT`/`RAPORT PILOTAŻOWY`), `docs/pilot_protocol_pl.md` (pod Android + dalmierz laserowy), `test_pilot_exports.py`.
-- **010C `[REVIEW]`**: `workspace.py` (`pilots/` z `_file_lock`, wykluczenie z `/api/projects` i `property_db`, guard symlinków/nazw Windows/`.json`), `pilot_api.py` (`APIRouter /api/pilots`), integracja `api.py`/`cli.py` (`scan2plan pilot`), `test_pilot_api.py`, `test_cli_pilot.py`.
-- **010D `[REVIEW]`**: lazy-loaded `PilotDialog.tsx` (`React.lazy` + `LazyErrorBoundary`, `isDirty` guard, 2-etapowe usuwanie, usuwanie pojedynczych wierszy, główny chunk Vite `447.67 kB < 500 kB`), `TopBar.tsx` (`Pilot`/`Porównaj` `hidden 2xl:inline`), `App.tsx`, `PilotDialog.test.tsx`, `ruff`/`947 pytest`/`tsc`/`61 Vitest`/`vite build`, live UI `10/10 PASS` (`1440×900`, `1280×800`, `1106×800`), re-audyt `ZATWIERDZALNE`.
+## v1.0 – Business Pilot `[ZATWIERDZONY]`
+- **010A `[ZATWIERDZONY]`**: `pilot_models.py`, `pilot_engine.py` (reużycie `compare_apartments()`, progi informacyjne `±20 mm` / `±1,0%`, oszczędności wyłącznie dla parowanego podzbioru z `baseline_minutes` + `baseline_source`, brak stawek PLN), `test_pilot_engine.py`, `test_pilot_properties.py` (`Hypothesis`).
+- **010B `[ZATWIERDZONY]`**: `pilot_export.py` (`JSON`/`CSV` UTF-8 BOM/`PDF` ReportLab+`pypdf`/opcjonalny `XLSX` `[docs]`, polskie etykiety, formula-injection guard, `DRAFT`/`RAPORT PILOTAŻOWY`), `docs/pilot_protocol_pl.md` (pod Android + dalmierz laserowy), `test_pilot_exports.py`.
+- **010C `[ZATWIERDZONY]`**: `workspace.py` (`pilots/` z `_file_lock`, wykluczenie z `/api/projects` i `property_db`, guard symlinków/nazw Windows/`.json`), `pilot_api.py` (`APIRouter /api/pilots`), integracja `api.py`/`cli.py` (`scan2plan pilot`), `test_pilot_api.py`, `test_cli_pilot.py`.
+- **010D `[ZATWIERDZONY]`**: lazy-loaded `PilotDialog.tsx` (`React.lazy` + `LazyErrorBoundary`, `isDirty` guard, 2-etapowe usuwanie, usuwanie pojedynczych wierszy, główny chunk Vite `447.67 kB < 500 kB`), `TopBar.tsx` (`Pilot`/`Porównaj` `hidden 2xl:inline`), `App.tsx`, `PilotDialog.test.tsx`, `ruff`/`947 pytest`/`tsc`/`61 Vitest`/`vite build`, live UI `10/10 PASS` (`1440×900`, `1280×800`, `1106×800`), re-audyt `ZATWIERDZALNE`.
 - Testy na rzeczywistych mieszkaniach z udziałem architekta i inspektora.
 - Pomiar dokładności, czasu pracy, oszczędności i raport pilotażowy.
 
