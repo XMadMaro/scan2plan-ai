@@ -1602,6 +1602,57 @@ def build_parser() -> argparse.ArgumentParser:
     xd.add_argument("--workspace", required=True)
     xd.set_defaults(func=_cmd_context)
 
+    # ---- v0.9 Quantity Takeoff CLI (`takeoff`) ----
+    to_parser = subparsers.add_parser(
+        "takeoff",
+        help="Wylicz deterministyczny przedmiar ilościowy i wyeksportuj JSON, CSV (UTF-8 BOM) lub XLSX (v0.9).",
+    )
+    to_parser.add_argument("input_file", help="Ścieżka do pliku JSON modelu mieszkania.")
+    to_parser.add_argument("--baseline", default=None, help="Opcjonalny plik JSON stanu bazowego do rozbiórek.")
+    to_parser.add_argument("--profile", default=None, help="Opcjonalny plik JSON profilu TakeoffProfile.")
+    to_parser.add_argument(
+        "--preset-waste",
+        action="store_true",
+        help="Użyj typowego zapasu materiałowego (+10% płytki/listwy, +7% okładziny, +5% farby/tynki).",
+    )
+    to_parser.add_argument(
+        "--deduction-mode",
+        choices=("exact_net", "knr_threshold"),
+        default=None,
+        help="Tryb odliczania otworów (domyślnie exact_net).",
+    )
+    to_parser.add_argument(
+        "--deduction-threshold",
+        type=float,
+        default=None,
+        help="Próg KNR [m²] dla otworów nieodliczanych (domyślnie 1.0).",
+    )
+    to_parser.add_argument(
+        "--mode",
+        choices=("id_and_geometry", "id_only"),
+        default="id_and_geometry",
+        help="Tryb parowania elementów przy --baseline.",
+    )
+    to_parser.add_argument(
+        "--tolerance",
+        type=float,
+        default=0.01,
+        help="Tolerancja geometryczna [m] przy --baseline (domyślnie 0.01).",
+    )
+    to_parser.add_argument(
+        "--format",
+        choices=("json", "csv", "xlsx"),
+        default="json",
+        help="Format wyjściowy (domyślnie json).",
+    )
+    to_parser.add_argument(
+        "--output",
+        "-o",
+        default=None,
+        help="Plik docelowy (wymagany dla csv/xlsx; dla json bez -o wypisuje na stdout).",
+    )
+    to_parser.set_defaults(func=_cmd_takeoff)
+
     return parser
 
 
@@ -1956,6 +2007,201 @@ def _cmd_context(args: argparse.Namespace) -> int:
         return 1
     except (OSError, ValidationError, ValueError, WorkspaceError, PropertyCatalogError, GeoportalError, sqlite3.Error) as exc:
         print(f"BŁĄD kontekstu działki: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_takeoff(args: argparse.Namespace) -> int:
+    import errno
+    import stat
+
+    from scan2plan.diff_engine import DiffBlockedError, DiffMode, DiffOptions, compare_apartments
+    from scan2plan.documentation import DocsDependencyError
+    from scan2plan.dxf_export import ExportBlockedError
+    from scan2plan.takeoff_engine import calculate_takeoff
+    from scan2plan.takeoff_models import (
+        DEFAULT_KNR_THRESHOLD_M2,
+        PRESET_TYPICAL_WASTE,
+        TakeoffError,
+        TakeoffProfile,
+        WasteRates,
+    )
+    from scan2plan.takeoff_xlsx_export import (
+        TakeoffExportVerificationError,
+        export_takeoff_csv,
+        export_takeoff_json,
+        export_takeoff_xlsx,
+    )
+    from scan2plan.workspace import MAX_TAKEOFF_PROFILE_JSON_BYTES
+
+    try:
+        fmt: str = args.format
+        if args.output is not None and not args.output.strip():
+            print("BŁĄD przedmiaru: Ścieżka wyjściowa --output / -o nie może być pusta.", file=sys.stderr)
+            return 1
+        if args.profile is not None and not args.profile.strip():
+            print("BŁĄD przedmiaru: Ścieżka pliku --profile nie może być pusta.", file=sys.stderr)
+            return 1
+        if args.baseline is not None and not args.baseline.strip():
+            print("BŁĄD przedmiaru: Ścieżka pliku --baseline nie może być pusta.", file=sys.stderr)
+            return 1
+        if fmt in ("csv", "xlsx") and args.output is None:
+            print(f"BŁĄD przedmiaru: Format '{fmt}' wymaga podania ścieżki wyjściowej --output / -o.", file=sys.stderr)
+            return 1
+        out_path = Path(args.output) if args.output is not None else None
+        if out_path is not None and out_path.exists() and out_path.is_dir():
+            print(f"BŁĄD przedmiaru: Ścieżka wyjściowa '{out_path}' jest katalogiem.", file=sys.stderr)
+            return 1
+
+        # Always validate diff options even without --baseline so invalid flags fail fast.
+        diff_opts = DiffOptions(
+            mode=DiffMode(args.mode),
+            tolerance_m=args.tolerance,
+        )
+
+        if args.profile is not None and (
+            args.preset_waste or args.deduction_mode is not None or args.deduction_threshold is not None
+        ):
+            print(
+                "BŁĄD przedmiaru: Nie można łączyć --profile z flagami --preset-waste / --deduction-mode / --deduction-threshold.",
+                file=sys.stderr,
+            )
+            return 1
+
+        if args.profile is not None:
+            prof_path = Path(args.profile)
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            try:
+                fd = os.open(prof_path, flags)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    print(
+                        "BŁĄD przedmiaru: Odczyt pliku profilu przez link symboliczny jest zabroniony.",
+                        file=sys.stderr,
+                    )
+                    return 1
+                raise
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    print("BŁĄD przedmiaru: Ścieżka pliku profilu nie jest zwykłym plikiem.", file=sys.stderr)
+                    return 1
+                if st.st_size > MAX_TAKEOFF_PROFILE_JSON_BYTES:
+                    print(
+                        f"BŁĄD przedmiaru: Plik profilu przekracza limit {MAX_TAKEOFF_PROFILE_JSON_BYTES} B.",
+                        file=sys.stderr,
+                    )
+                    return 1
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_TAKEOFF_PROFILE_JSON_BYTES:
+                        print(
+                            f"BŁĄD przedmiaru: Plik profilu przekracza limit {MAX_TAKEOFF_PROFILE_JSON_BYTES} B.",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    chunks.append(chunk)
+                profile_text = b"".join(chunks).decode("utf-8")
+            finally:
+                os.close(fd)
+            profile = TakeoffProfile.model_validate_json(profile_text)
+        else:
+            if args.deduction_threshold is not None and args.deduction_mode != "knr_threshold":
+                print(
+                    "BŁĄD przedmiaru: Parametr --deduction-threshold wymaga --deduction-mode knr_threshold.",
+                    file=sys.stderr,
+                )
+                return 1
+            profile = TakeoffProfile(
+                profile_name=(
+                    "Typowe zapasy (+10%/+7%/+5%)"
+                    if args.preset_waste
+                    else "Domyślny (geometria netto, zapas 0%)"
+                ),
+                waste_rates=PRESET_TYPICAL_WASTE if args.preset_waste else WasteRates(),
+                opening_deduction_mode=args.deduction_mode or "exact_net",
+                deduction_threshold_m2=(
+                    args.deduction_threshold
+                    if args.deduction_threshold is not None
+                    else DEFAULT_KNR_THRESHOLD_M2
+                ),
+            )
+
+        apt, raw_t_report = load_and_validate_json(Path(args.input_file))
+        t_report = report_with_rejected_errors(raw_t_report)
+        if not t_report.is_valid:
+            raise ExportBlockedError(
+                t_report,
+                "Nie można wyliczyć przedmiaru – model mieszkania zawiera błędy blokujące lub elementy odrzucone.",
+            )
+
+        baseline = None
+        diff = None
+        if args.baseline is not None:
+            baseline, raw_b_report = load_and_validate_json(Path(args.baseline))
+            b_report = report_with_rejected_errors(raw_b_report)
+            if not b_report.is_valid:
+                raise ExportBlockedError(
+                    b_report,
+                    "Nie można wyliczyć przedmiaru rozbiórek – stan bazowy zawiera błędy blokujące lub elementy odrzucone.",
+                )
+            diff = compare_apartments(
+                baseline,
+                apt,
+                options=diff_opts,
+                baseline_label=Path(args.baseline).name,
+                target_label=Path(args.input_file).name,
+            )
+
+        report = calculate_takeoff(apt, profile=profile, baseline=baseline, diff=diff)
+
+        if fmt == "json":
+            if out_path is None:
+                print(report.model_dump_json(indent=2))
+            else:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                res_j = export_takeoff_json(report, out_path)
+                print(f"OK: {res_j.path} (pokoi: {res_j.room_count}, pozycji: {res_j.material_count})")
+        elif fmt == "csv":
+            assert out_path is not None
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            res_c = export_takeoff_csv(report, out_path)
+            print(f"OK: {res_c.path} (pozycji: {res_c.material_row_count}, UTF-8 BOM: {res_c.has_utf8_bom})")
+        else:
+            assert out_path is not None
+            from scan2plan.xlsx_export import _require_openpyxl
+
+            _require_openpyxl()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            res_x = export_takeoff_xlsx(report, out_path)
+            print(
+                f"OK: {res_x.path} (arkuszy: {len(res_x.sheet_names)}, formuł: {res_x.formula_count})"
+            )
+
+        if report.warnings or report.structural_warnings:
+            print(
+                f"UWAGA: Ostrzeżenia przedmiarowe: {len(report.warnings)}, "
+                f"ostrzeżenia konstrukcyjne: {len(report.structural_warnings)}.",
+                file=sys.stderr,
+            )
+        return 0
+    except (
+        DocsDependencyError,
+        ExportBlockedError,
+        DiffBlockedError,
+        TakeoffError,
+        TakeoffExportVerificationError,
+        GeometryError,
+        OSError,
+        ValidationError,
+        ValueError,
+        WorkspaceError,
+    ) as exc:
+        print(f"BŁĄD przedmiaru: {exc}", file=sys.stderr)
         return 1
 
 

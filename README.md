@@ -153,7 +153,17 @@ python -m scan2plan clone-state obs.json --state proposed --output prop.json --w
 python -m scan2plan diff baseline.json target.json --output output/diff --format all --scale 1:50 --paper A4
 ```
 
-## Ograniczenia (stan po v0.7)
+## Przedmiar ilościowy – Quantity Takeoff (etap v0.9 `REVIEW`)
+
+Czysty przedmiar ilościowy bez cen jednostkowych (w `XLSX`/`CSV` puste kolumny do ręcznego wpisania cen `PLN`). Profil wykończeń, zapasów materiałowych (domyślnie `0%` + preset `+10%/+7%/+5%`) i trybu odliczeń (`exact_net` / próg KNR) zapisywany jest w osobnym pliku sidecar `takeoffs/<slug>_<hash8>.json` poza modelem `Apartment` (`1.0–1.2`). Przycisk **„Przedmiar”** w górnym pasku edytora (lazy-loaded) otwiera 3-zakładkowy dialog (`Wykończenia i reguły`, `Powierzchnie i materiały`, `Rozbiórki i nowe`) z eksportem `XLSX` (opcjonalne `[docs]`, 5 arkuszy), `CSV` (UTF-8 BOM, `;`) i `JSON`.
+
+```bash
+# Przedmiar z typowym zapasem, progiem KNR i rozbiórkami (JSON / CSV / XLSX)
+python -m scan2plan takeoff target.json --baseline baseline.json --preset-waste --deduction-mode knr_threshold --format xlsx -o output/przedmiar.xlsx
+python -m scan2plan takeoff target.json --format csv -o output/przedmiar.csv
+```
+
+## Ograniczenia (stan po v0.9 `REVIEW`)
 - Etapy **v0.4 (`0.4.0`, `004A–004D`)**, **v0.5 (`005A–005D`)**, **v0.6 (`006A–006D`)** i **v0.7 (`007A–007D`)** są ukończone i zatwierdzone. Kreator nie dodaje ścian fizycznych ani otworów (robi się to w edytorze po utworzeniu projektu). Format `HEIC`/`HEIF` nie jest obsługiwany (konwertuj do JPG/PNG/WEBP).
 - Elementy odrysowane z podkładu mają zawsze stan `archival` i status `unverified`; kreator nie nadaje statusu `approved`.
 - Serwer jest przeznaczony wyłącznie do pracy lokalnej (`127.0.0.1` / `localhost` / `::1`) — bez warstwy autoryzacji nie należy wystawiać go bezpośrednio na publiczny internet.

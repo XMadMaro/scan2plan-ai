@@ -55,6 +55,10 @@ import type {
   SearchResultKind,
   SessionResponse,
   SiteContextRecord,
+  TakeoffCalculateRequest,
+  TakeoffExportRequest,
+  TakeoffProfileResponse,
+  TakeoffReport,
   TranscribeRequest,
   TranscribeResponse,
   TranscriptListResponse,
@@ -63,6 +67,7 @@ import type {
   UnitRecord,
   UnitUpdate,
   UpdatePhotoRequest,
+  UpdateTakeoffProfileRequest,
   UploadDocumentRequest,
   UploadPhotoRequest,
   UploadPhotoResponse,
@@ -681,6 +686,30 @@ export const scan2planApi = {
 
   catalogContextAssetUrl: (contextId: string) =>
     `/api/catalog/contexts/${encodeURIComponent(contextId)}/asset`,
+
+  getTakeoffProfile: (sessionId: string) =>
+    requestJson<TakeoffProfileResponse>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/takeoff-profile`,
+    ),
+
+  updateTakeoffProfile: (sessionId: string, body: UpdateTakeoffProfileRequest) =>
+    requestJson<TakeoffProfileResponse>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/takeoff-profile`,
+      { method: "PUT", body },
+    ),
+
+  calculateTakeoff: (sessionId: string, body: TakeoffCalculateRequest) =>
+    requestJson<TakeoffReport>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/takeoff/calculate`,
+      { method: "POST", body },
+    ),
+
+  exportTakeoff: (sessionId: string, body: TakeoffExportRequest) =>
+    downloadPostBlob(
+      `/api/sessions/${encodeURIComponent(sessionId)}/takeoff/export`,
+      body,
+      `przedmiar.${body.format}`,
+    ),
 };
 
 export function fileToBase64(file: File): Promise<string> {

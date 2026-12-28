@@ -1878,3 +1878,214 @@ export interface FetchOrthophotoRequest {
   timeout_s?: number;
   notes?: string | null;
 }
+
+// ---------------------------------------------------------------------------
+// v0.9 – Quantity Takeoff (TASK 009D)
+// ---------------------------------------------------------------------------
+
+export type FloorFinishKind =
+  | "none"
+  | "panels"
+  | "parquet"
+  | "tiles"
+  | "screed"
+  | "carpet"
+  | "other";
+
+export type WallFinishKind = "none" | "paint" | "plaster" | "tiles" | "wallpaper" | "other";
+
+export type CeilingFinishKind = "none" | "paint" | "plaster" | "suspended_flat" | "other";
+
+export type OpeningDeductionMode = "exact_net" | "knr_threshold";
+
+export type TakeoffWarningSeverity = "INFO" | "WARNING" | "CRITICAL";
+
+export type MaterialCategory =
+  | "flooring"
+  | "floor_tiles"
+  | "ceiling"
+  | "wall_plaster"
+  | "wall_paint"
+  | "wall_tiles"
+  | "baseboard"
+  | "demolition_wall"
+  | "new_wall"
+  | "bricked_up_opening"
+  | "pierced_opening";
+
+export type MaterialUnit = "m2" | "m" | "m3" | "pcs";
+
+export type TakeoffExportFormat = "json" | "csv" | "xlsx";
+
+export interface WasteRates {
+  tiles_pct: number;
+  flooring_pct: number;
+  baseboards_pct: number;
+  paint_pct: number;
+  plaster_pct: number;
+  ceiling_pct: number;
+}
+
+export interface RoomFinishSpec {
+  room_id: string;
+  floor_finish: FloorFinishKind;
+  wall_finish: WallFinishKind;
+  ceiling_finish: CeilingFinishKind;
+  include_plaster: boolean;
+  include_baseboard: boolean;
+  tile_height_m: number | null;
+  notes: string | null;
+}
+
+export interface TakeoffProfile {
+  schema_version: "1.0";
+  profile_name: string;
+  waste_rates: WasteRates;
+  opening_deduction_mode: OpeningDeductionMode;
+  deduction_threshold_m2: number;
+  paint_above_tiles: boolean;
+  include_ceiling_paint: boolean;
+  include_default_plaster: boolean;
+  include_default_baseboard: boolean;
+  room_finishes: RoomFinishSpec[];
+  notes: string | null;
+}
+
+export interface QuantityValue {
+  net: number | null;
+  waste_pct: number;
+  gross: number | null;
+}
+
+export interface TakeoffWarning {
+  code: string;
+  severity: TakeoffWarningSeverity;
+  message_pl: string;
+  affected_element_id: string | null;
+}
+
+export interface NormAreaIndicators {
+  pn_70_b_02365_factor: number | null;
+  pn_70_b_02365_area_m2: number | null;
+  pn_iso_9836_factor: number | null;
+  pn_iso_9836_area_m2: number | null;
+  note_pl: string;
+}
+
+export interface RoomTakeoff {
+  room_id: string;
+  room_name: string;
+  finish: RoomFinishSpec;
+  floor_area_m2: number;
+  ceiling_area_flat_m2: number;
+  perimeter_m: number;
+  height_m: number | null;
+  volume_m3: number | null;
+  gross_wall_surface_m2: number | null;
+  openings_area_m2: number | null;
+  net_wall_surface_m2: number | null;
+  opening_count: number;
+  plaster_deduction_area_m2: number | null;
+  plaster_wall_area_m2: number | null;
+  paint_wall_area_m2: number | null;
+  tile_wall_area_m2: number | null;
+  baseboard_length_m: number | null;
+  floor_tiles_area_m2: number;
+  flooring_area_m2: number;
+  ceiling_paint_area_m2: number;
+  norm_indicators: NormAreaIndicators;
+  warnings: TakeoffWarning[];
+}
+
+export interface MaterialSummaryLine {
+  line_id: string;
+  category: MaterialCategory;
+  label_pl: string;
+  unit: MaterialUnit;
+  quantity: QuantityValue;
+  is_complete: boolean;
+  missing_room_ids: string[];
+  note_pl: string | null;
+}
+
+export interface DemolitionTakeoffItem {
+  diff_id: string;
+  element_kind: "wall" | "opening";
+  change_kind: string;
+  baseline_id: string | null;
+  target_id: string | null;
+  structural_type: StructuralType;
+  length_m: number | null;
+  thickness_m: number | null;
+  height_m: number | null;
+  area_footprint_m2: number | null;
+  area_elevation_m2: number | null;
+  volume_m3: number | null;
+  warning_codes: string[];
+  warning_severity: TakeoffWarningSeverity | null;
+}
+
+export interface TakeoffReport {
+  schema_version: "1.0";
+  project_id: string;
+  project_name: string;
+  state: ApartmentState;
+  profile: TakeoffProfile;
+  draft_notice: string;
+  flat_ceiling_note_pl: string;
+  height_norm_note_pl: string;
+  structural_disclaimer_pl: string;
+  has_diff: boolean;
+  baseline_project_id: string | null;
+  room_count: number;
+  total_floor_area_m2: number;
+  total_ceiling_area_flat_m2: number;
+  total_volume_m3: number | null;
+  total_gross_wall_surface_m2: number | null;
+  total_openings_area_m2: number | null;
+  total_net_wall_surface_m2: number | null;
+  total_plaster_wall_area_m2: number | null;
+  total_paint_wall_area_m2: number | null;
+  total_wall_tiles_area_m2: number | null;
+  total_floor_tiles_area_m2: number;
+  total_flooring_area_m2: number;
+  total_ceiling_paint_area_m2: number;
+  total_baseboard_length_m: number | null;
+  total_pn_70_b_02365_area_m2: number | null;
+  total_pn_iso_9836_area_m2: number | null;
+  total_demolished_wall_length_m: number | null;
+  total_demolished_wall_area_footprint_m2: number | null;
+  total_demolished_wall_volume_m3: number | null;
+  total_added_wall_length_m: number | null;
+  total_added_wall_area_footprint_m2: number | null;
+  total_added_wall_volume_m3: number | null;
+  rooms: RoomTakeoff[];
+  materials: MaterialSummaryLine[];
+  demolition_and_new: DemolitionTakeoffItem[];
+  warnings: TakeoffWarning[];
+  structural_warnings: StructuralWarning[];
+}
+
+export interface TakeoffProfileResponse {
+  profile: TakeoffProfile;
+  persisted: boolean;
+  preset_typical_waste: WasteRates;
+  updated_at_utc: string | null;
+}
+
+export interface UpdateTakeoffProfileRequest {
+  profile: TakeoffProfile;
+}
+
+export interface TakeoffCalculateRequest {
+  profile?: TakeoffProfile | null;
+  baseline?: DiffSourceRef | null;
+  diff_options?: DiffOptions | null;
+}
+
+export interface TakeoffExportRequest {
+  format: TakeoffExportFormat;
+  profile?: TakeoffProfile | null;
+  baseline?: DiffSourceRef | null;
+  diff_options?: DiffOptions | null;
+}

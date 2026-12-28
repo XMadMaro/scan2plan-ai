@@ -1,7 +1,6 @@
 import { AlertCircle, CheckCircle2, FilePlus2, FolderOpen, X } from "lucide-react";
 import * as React from "react";
 import { BottomDock, type BottomTabId } from "@/components/BottomDock";
-import { CatalogDialog } from "@/components/CatalogDialog";
 import { CloneStateDialog } from "@/components/CloneStateDialog";
 import {
   ExportDialog,
@@ -9,15 +8,29 @@ import {
   SaveAsDialog,
   UnsavedChangesDialog,
 } from "@/components/Dialogs";
-import { DiffPanel } from "@/components/DiffPanel";
-import { DossierDialog } from "@/components/DossierDialog";
 import { LeftSidebar } from "@/components/LeftSidebar";
-import { NewProjectWizard } from "@/components/NewProjectWizard";
+import { LazyErrorBoundary } from "@/components/LazyErrorBoundary";
 import { PropertiesPanel } from "@/components/PropertiesPanel";
 import { StatusBar } from "@/components/StatusBar";
 import { TopBar } from "@/components/TopBar";
 import { ViewportSvg } from "@/components/ViewportSvg";
 import { Button } from "@/components/ui/button";
+
+const LazyCatalogDialog = React.lazy(() =>
+  import("@/components/CatalogDialog").then((m) => ({ default: m.CatalogDialog })),
+);
+const LazyTakeoffDialog = React.lazy(() =>
+  import("@/components/TakeoffDialog").then((m) => ({ default: m.TakeoffDialog })),
+);
+const LazyDiffPanel = React.lazy(() =>
+  import("@/components/DiffPanel").then((m) => ({ default: m.DiffPanel })),
+);
+const LazyDossierDialog = React.lazy(() =>
+  import("@/components/DossierDialog").then((m) => ({ default: m.DossierDialog })),
+);
+const LazyNewProjectWizard = React.lazy(() =>
+  import("@/components/NewProjectWizard").then((m) => ({ default: m.NewProjectWizard })),
+);
 import { ApiError, scan2planApi, triggerBlobDownload } from "@/lib/api";
 import type {
   CloneStateRequest,
@@ -93,6 +106,7 @@ export function App() {
   const [cloneStateError, setCloneStateError] = React.useState<string | null>(null);
   const [diffOpen, setDiffOpen] = React.useState(false);
   const [catalogOpen, setCatalogOpen] = React.useState(false);
+  const [takeoffOpen, setTakeoffOpen] = React.useState(false);
   const [diffInitialBaseline, setDiffInitialBaseline] = React.useState<DiffSourceRef | null>(null);
   const [diffInitialTarget, setDiffInitialTarget] = React.useState<DiffSourceRef | null>(null);
   const [changeLog, setChangeLog] = React.useState<ProjectChangeLog | null>(null);
@@ -146,6 +160,7 @@ export function App() {
     cloneStateOpen ||
     diffOpen ||
     catalogOpen ||
+    takeoffOpen ||
     saveAsOpen ||
     conflictOpen ||
     wizardOpen ||
@@ -222,6 +237,8 @@ export function App() {
             sessionIdRef.current = null;
           }
           setSession(null);
+          setDossierOpen(false);
+          setTakeoffOpen(false);
           setChangeLog(null);
           setChangeLogPersisted(false);
           setSelected(null);
@@ -239,6 +256,7 @@ export function App() {
         sessionIdRef.current = opened.session_id;
         setSession(opened);
         setDossierOpen(false);
+        setTakeoffOpen(false);
         setChangeLog(null);
         setChangeLogPersisted(false);
         setSelected(null);
@@ -611,6 +629,7 @@ export function App() {
         sessionIdRef.current = res.session.session_id;
         setSession(res.session);
         setDossierOpen(false);
+        setTakeoffOpen(false);
         setSelected(null);
         setPreview(null);
         setPendingOp(null);
@@ -840,6 +859,7 @@ export function App() {
           setCloneStateOpen(true);
         }}
         onOpenCatalog={() => setCatalogOpen(true)}
+        onOpenTakeoff={() => setTakeoffOpen(true)}
         onOpenDiff={() => {
           setDiffInitialBaseline(null);
           setDiffInitialTarget(null);
@@ -1060,17 +1080,24 @@ export function App() {
         onExportDocs={(params) => void handleExportDocs(params)}
       />
 
-      {session && (
-        <DossierDialog
-          open={dossierOpen}
-          onOpenChange={setDossierOpen}
-          sessionId={session.session_id}
-          scene={session.scene}
-          appBusy={busy || aiBusy}
-          onBusyChange={handleDossierBusyChange}
-          onJumpToElementId={handleJumpToElementId}
-          onNotice={(kind, message) => setNotice({ kind, message })}
-        />
+      {dossierOpen && session && (
+        <LazyErrorBoundary
+          title="Dokumentacja i zdjęcia lokalu"
+          onClose={() => setDossierOpen(false)}
+        >
+          <React.Suspense fallback={null}>
+            <LazyDossierDialog
+              open={dossierOpen}
+              onOpenChange={setDossierOpen}
+              sessionId={session.session_id}
+              scene={session.scene}
+              appBusy={busy || aiBusy}
+              onBusyChange={handleDossierBusyChange}
+              onJumpToElementId={handleJumpToElementId}
+              onNotice={(kind, message) => setNotice({ kind, message })}
+            />
+          </React.Suspense>
+        </LazyErrorBoundary>
       )}
 
       {session && (
@@ -1092,22 +1119,51 @@ export function App() {
         />
       )}
 
-      <DiffPanel
-        open={diffOpen}
-        onOpenChange={setDiffOpen}
-        projects={projects}
-        session={session}
-        snapshots={changeLog?.snapshots ?? []}
-        initialBaseline={diffInitialBaseline}
-        initialTarget={diffInitialTarget}
-        onNotice={(kind, message) => setNotice({ kind, message })}
-      />
+      {diffOpen && (
+        <LazyErrorBoundary title="Porównanie stanów" onClose={() => setDiffOpen(false)}>
+          <React.Suspense fallback={null}>
+            <LazyDiffPanel
+              open={diffOpen}
+              onOpenChange={setDiffOpen}
+              projects={projects}
+              session={session}
+              snapshots={changeLog?.snapshots ?? []}
+              initialBaseline={diffInitialBaseline}
+              initialTarget={diffInitialTarget}
+              onNotice={(kind, message) => setNotice({ kind, message })}
+            />
+          </React.Suspense>
+        </LazyErrorBoundary>
+      )}
 
-      <CatalogDialog
-        open={catalogOpen}
-        onOpenChange={setCatalogOpen}
-        onOpenProject={(relPath) => handleRequestSelectProject(relPath)}
-      />
+      {catalogOpen && (
+        <LazyErrorBoundary title="Kartoteka nieruchomości" onClose={() => setCatalogOpen(false)}>
+          <React.Suspense fallback={null}>
+            <LazyCatalogDialog
+              open={catalogOpen}
+              onOpenChange={setCatalogOpen}
+              onOpenProject={(relPath) => handleRequestSelectProject(relPath)}
+            />
+          </React.Suspense>
+        </LazyErrorBoundary>
+      )}
+
+      {takeoffOpen && session && (
+        <LazyErrorBoundary title="Przedmiar ilościowy" onClose={() => setTakeoffOpen(false)}>
+          <React.Suspense fallback={null}>
+            <LazyTakeoffDialog
+              open={takeoffOpen}
+              onOpenChange={setTakeoffOpen}
+              sessionId={session.session_id}
+              sessionRelativePath={session.relative_path}
+              scene={session.scene}
+              projects={projects}
+              snapshots={changeLog?.snapshots ?? []}
+              onNotice={(kind, message) => setNotice({ kind, message })}
+            />
+          </React.Suspense>
+        </LazyErrorBoundary>
+      )}
 
       <SaveAsDialog
         open={saveAsOpen}
@@ -1156,51 +1212,58 @@ export function App() {
         onForceOverwrite={() => void handleSave(true)}
       />
 
-      <NewProjectWizard
-        open={wizardOpen}
-        onOpenChange={setWizardOpen}
-        hasUnsavedSession={Boolean(session?.summary.is_dirty)}
-        onProjectCreated={(createdSession, relativePath) => {
-          if (busyRef.current || dossierBusyRef.current) return;
-          const prevSessionId = sessionIdRef.current;
-          if (createdSession) {
-            if (prevSessionId && prevSessionId !== createdSession.session_id) {
-              void scan2planApi.closeSession(prevSessionId).catch(() => {});
-            }
-            sessionIdRef.current = createdSession.session_id;
-            setSession(createdSession);
-            setDossierOpen(false);
-            setChangeLog(null);
-            setChangeLogPersisted(false);
-            setSelected(null);
-            setPreview(null);
-            setPendingOp(null);
-            setPickingAnchorSegment(null);
-            setPickedAnchorVertexId(null);
-            clearAiState();
-            setBottomTab("validation");
-            setRightOpen(true);
-            void loadChangeLog(createdSession.session_id);
-            setNotice({
-              kind: "success",
-              message: `Utworzono i otwarto projekt „${relativePath}”.`,
-            });
-          } else {
-            void (async () => {
-              const ok = await openProjectNow(relativePath, {
-                closePreviousFirst: Boolean(prevSessionId),
-              });
-              if (ok) {
-                setNotice({
-                  kind: "success",
-                  message: `Utworzono i otwarto projekt „${relativePath}”.`,
-                });
-              }
-            })();
-          }
-          void loadProjects({ silentError: true });
-        }}
-      />
+      {wizardOpen && (
+        <LazyErrorBoundary title="Nowy projekt" onClose={() => setWizardOpen(false)}>
+          <React.Suspense fallback={null}>
+            <LazyNewProjectWizard
+              open={wizardOpen}
+              onOpenChange={setWizardOpen}
+              hasUnsavedSession={Boolean(session?.summary.is_dirty)}
+              onProjectCreated={(createdSession, relativePath) => {
+                if (busyRef.current || dossierBusyRef.current) return;
+                const prevSessionId = sessionIdRef.current;
+                if (createdSession) {
+                  if (prevSessionId && prevSessionId !== createdSession.session_id) {
+                    void scan2planApi.closeSession(prevSessionId).catch(() => {});
+                  }
+                  sessionIdRef.current = createdSession.session_id;
+                  setSession(createdSession);
+                  setDossierOpen(false);
+                  setTakeoffOpen(false);
+                  setChangeLog(null);
+                  setChangeLogPersisted(false);
+                  setSelected(null);
+                  setPreview(null);
+                  setPendingOp(null);
+                  setPickingAnchorSegment(null);
+                  setPickedAnchorVertexId(null);
+                  clearAiState();
+                  setBottomTab("validation");
+                  setRightOpen(true);
+                  void loadChangeLog(createdSession.session_id);
+                  setNotice({
+                    kind: "success",
+                    message: `Utworzono i otwarto projekt „${relativePath}”.`,
+                  });
+                } else {
+                  void (async () => {
+                    const ok = await openProjectNow(relativePath, {
+                      closePreviousFirst: Boolean(prevSessionId),
+                    });
+                    if (ok) {
+                      setNotice({
+                        kind: "success",
+                        message: `Utworzono i otwarto projekt „${relativePath}”.`,
+                      });
+                    }
+                  })();
+                }
+                void loadProjects({ silentError: true });
+              }}
+            />
+          </React.Suspense>
+        </LazyErrorBoundary>
+      )}
     </div>
   );
 }

@@ -149,6 +149,9 @@ from scan2plan.property_models import (
 from scan2plan.photo_pdf_export import PhotoPdfError, PhotoPdfVerificationError
 from scan2plan.scene import SceneDTO
 from scan2plan.svg_export import SvgVerificationError, export_svg
+from scan2plan.takeoff_api import create_takeoff_router
+from scan2plan.takeoff_models import TakeoffError
+from scan2plan.takeoff_xlsx_export import TakeoffExportVerificationError
 from scan2plan.triangulation import RoomMeasurementInput, TriangulationError
 from scan2plan.underlay_import import (
     DEFAULT_PDF_DPI,
@@ -1404,6 +1407,23 @@ def create_app(
             500, "DIFF_XLSX_VERIFICATION_FAILED", _sanitize_error_message(str(exc), store.root)
         )
 
+    @app.exception_handler(TakeoffError)
+    async def _handle_takeoff_error(_request: Request, exc: TakeoffError) -> JSONResponse:
+        return _error_json(422, "TAKEOFF_ERROR", _sanitize_error_message(str(exc), store.root))
+
+    @app.exception_handler(TakeoffExportVerificationError)
+    async def _handle_takeoff_verify(_request: Request, exc: TakeoffExportVerificationError) -> JSONResponse:
+        return _error_json(
+            500,
+            "TAKEOFF_EXPORT_VERIFICATION_FAILED",
+            _sanitize_error_message(str(exc), store.root),
+            details=(
+                [_sanitize_error_message(r, store.root) for r in exc.failure_reasons]
+                if exc.failure_reasons
+                else None
+            ),
+        )
+
     @app.exception_handler(DiffDocxVerificationError)
     async def _handle_diff_docx_verify(_request: Request, exc: DiffDocxVerificationError) -> JSONResponse:
         return _error_json(
@@ -2335,6 +2355,16 @@ def create_app(
             store=store,
             lock=lock,
             decode_base64_upload=_decode_base64_upload,
+        )
+    )
+
+    # Quantity takeoff profile sidecars, calculation & XLSX/CSV/JSON exports (v0.9 – TASK 009C)
+    app.include_router(
+        create_takeoff_router(
+            store=store,
+            lock=lock,
+            get_session_or_404=_get_session_or_404,
+            sanitize_download_stem=_sanitize_download_stem,
         )
     )
 

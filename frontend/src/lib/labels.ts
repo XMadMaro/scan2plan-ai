@@ -1,15 +1,20 @@
 import type {
   ApartmentState,
+  CeilingFinishKind,
   ChangeEventKind,
   ChangeKind,
   DiffExportFormat,
   DiffViewMode,
   DocumentCategory,
+  FloorFinishKind,
   HistoricalSubject,
   MatchMethod,
+  MaterialCategory,
+  MaterialUnit,
   MeasurementSource,
   OfflineContextSourceKind,
   OpeningChangeKind,
+  OpeningDeductionMode,
   OpeningType,
   OwnerKind,
   PhotoElementKind,
@@ -19,10 +24,13 @@ import type {
   StructuralType,
   StructuralWarningSeverity,
   SwingDirection,
+  TakeoffWarningSeverity,
   TranscriptOrigin,
   ValidationSeverity,
   ValueOrigin,
   VerificationStatus,
+  WallFinishKind,
+  WasteRates,
 } from "@/types/api";
 
 export const SOURCE_LABELS: Record<MeasurementSource, string> = {
@@ -333,4 +341,91 @@ export const SEARCH_RESULT_KIND_LABELS: Record<SearchResultKind, string> = {
   document: "Dokument",
   history: "Historia zmian",
   site_context: "Kontekst działki",
+};
+
+export const DRAFT_TAKEOFF_NOTICE_PL = "DOKUMENTACJA ROBOCZA – DO WERYFIKACJI";
+
+export const FLAT_CEILING_NOTE_PL = "Sufit płaski (model 2.5D bez skosów i podciągów).";
+
+export const HEIGHT_NORM_NOTE_PL =
+  "Wskaźnik redukcji wysokości ma charakter wyłącznie informacyjny (model 2.5D przyjmuje płaski strop bez skosów; nie zastępuje formalnego obliczenia wg PN-ISO 9836 / PN-70/B-02365).";
+
+export const STRUCTURAL_TAKEOFF_DISCLAIMER_PL =
+  "Typ konstrukcyjny 'unknown' nie oznacza ściany działowej – przed wyburzeniem lub wykuciem wymagana jest ocena uprawnionego specjalisty.";
+
+export const DEFAULT_WASTE_RATES: WasteRates = {
+  tiles_pct: 0,
+  flooring_pct: 0,
+  baseboards_pct: 0,
+  paint_pct: 0,
+  plaster_pct: 0,
+  ceiling_pct: 0,
+};
+
+export const TYPICAL_WASTE_PRESET: WasteRates = {
+  tiles_pct: 10,
+  flooring_pct: 7,
+  baseboards_pct: 10,
+  paint_pct: 5,
+  plaster_pct: 5,
+  ceiling_pct: 5,
+};
+
+export const FLOOR_FINISH_LABELS: Record<FloorFinishKind, string> = {
+  none: "Brak (nieprzypisane)",
+  panels: "Panele",
+  parquet: "Parkiet",
+  tiles: "Płytki",
+  screed: "Wylewka / posadzka",
+  carpet: "Wykładzina",
+  other: "Inne",
+};
+
+export const WALL_FINISH_LABELS: Record<WallFinishKind, string> = {
+  none: "Brak (nieprzypisane)",
+  paint: "Malowanie",
+  plaster: "Tynk",
+  tiles: "Płytki",
+  wallpaper: "Tapeta",
+  other: "Inne",
+};
+
+export const CEILING_FINISH_LABELS: Record<CeilingFinishKind, string> = {
+  none: "Brak (nieprzypisane)",
+  paint: "Malowanie",
+  plaster: "Tynk",
+  suspended_flat: "Sufit podwieszany płaski",
+  other: "Inne",
+};
+
+export const OPENING_DEDUCTION_MODE_LABELS: Record<OpeningDeductionMode, string> = {
+  exact_net: "Dokładna geometria netto (wszystkie otwory odliczone)",
+  knr_threshold: "Próg KNR (małe otwory nieodliczane z tynku/malowania)",
+};
+
+export const MATERIAL_CATEGORY_LABELS: Record<MaterialCategory, string> = {
+  flooring: "Okładzina podłogowa",
+  floor_tiles: "Płytki podłogowe",
+  ceiling: "Sufit płaski",
+  wall_plaster: "Tynk ścienny",
+  wall_paint: "Malowanie ścian",
+  wall_tiles: "Płytki ścienne",
+  baseboard: "Listwy przypodłogowe",
+  demolition_wall: "Rozbiórka ścian",
+  new_wall: "Nowe ściany",
+  bricked_up_opening: "Zamurowane otwory",
+  pierced_opening: "Wykute otwory",
+};
+
+export const TAKEOFF_UNIT_LABELS: Record<MaterialUnit, string> = {
+  m2: "m²",
+  m: "m",
+  m3: "m³",
+  pcs: "szt.",
+};
+
+export const TAKEOFF_WARNING_SEVERITY_LABELS: Record<TakeoffWarningSeverity, string> = {
+  INFO: "Informacja",
+  WARNING: "Ostrzeżenie",
+  CRITICAL: "Krytyczne",
 };

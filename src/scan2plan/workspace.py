@@ -25,6 +25,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 try:
     import fcntl as _fcntl
@@ -56,9 +57,11 @@ from scan2plan.documentation import (
     ALLOWED_PHOTO_EXTENSIONS,
     MAX_PHOTO_UPLOAD_BYTES,
     DocumentationDossier,
+    DocumentationError,
     dossier_filename_for_path,
 )
-from scan2plan.models import Apartment, ApartmentState
+from scan2plan.models import Apartment, ApartmentState, NonBlankStr
+from scan2plan.takeoff_models import TakeoffProfile
 from scan2plan.underlay_import import compute_file_sha256
 from scan2plan.validation import validate_apartment
 
@@ -68,6 +71,7 @@ MAX_RECORDING_UPLOAD_BYTES: int = 50 * 1024 * 1024  # 50 MB safety guard for JSO
 MAX_TRANSCRIPT_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
 MAX_DOSSIER_JSON_BYTES: int = 5 * 1024 * 1024  # 5 MB safety guard
 MAX_CHANGE_LOG_JSON_BYTES: int = 10 * 1024 * 1024  # 10 MB safety guard
+MAX_TAKEOFF_PROFILE_JSON_BYTES: int = 2 * 1024 * 1024  # 2 MB safety guard
 MAX_DOCUMENT_FILE_BYTES: int = 25 * 1024 * 1024  # 25 MB safety guard
 MAX_CONTEXT_ASSET_BYTES: int = 10 * 1024 * 1024  # 10 MB safety guard
 _WINDOWS_RESERVED_STEMS = frozenset(
@@ -83,7 +87,7 @@ _SAFE_TRANSCRIPT_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SAFE_SNAPSHOT_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z")
 _IGNORED_DIR_NAMES = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"})
 _PROJECT_LIST_EXCLUDED_DIRS = frozenset(
-    {"history", "snapshots", "dossiers", "transcripts", "catalog", "documents", "context", ".locks"}
+    {"history", "snapshots", "dossiers", "transcripts", "takeoffs", "catalog", "documents", "context", ".locks"}
 )
 _EXTERNAL_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://|^(?:data|javascript|file):", re.IGNORECASE)
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -118,6 +122,18 @@ class WorkspaceNotFoundError(FileNotFoundError):
     def __init__(self, message: str) -> None:
         self.code = "FILE_NOT_FOUND"
         super().__init__(message)
+
+
+class TakeoffProfileSidecar(BaseModel):
+    """Sidecar wrapper binding a ``TakeoffProfile`` to one workspace project path and project_id."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    schema_version: Literal["1.0"] = "1.0"
+    project_id: NonBlankStr
+    linked_relative_path: NonBlankStr
+    profile: TakeoffProfile
+    updated_at_utc: str
 
 
 class UnderlayFileSummary(BaseModel):
@@ -2050,3 +2066,91 @@ class WorkspaceStore:
         if not resolved.is_file():
             raise WorkspaceSecurityError("INVALID_FILE_TYPE", "Zasób kontekstu nie jest zwykłym plikiem.")
         return resolved
+
+    # -----------------------------------------------------------------------
+    # Quantity Takeoff profile sidecars (v0.9 – TASK 009C)
+    # -----------------------------------------------------------------------
+
+    def takeoff_profile_path(self, linked_relative_path: str) -> Path:
+        """Return symlink-safe sidecar path inside ``workspace/takeoffs/`` for a project file."""
+        try:
+            fname = dossier_filename_for_path(linked_relative_path)
+        except DocumentationError as exc:
+            raise WorkspaceSecurityError("INVALID_PATH", str(exc)) from exc
+        self._check_unresolved_sidecar_chain("takeoffs")
+        return self.resolve_workspace_path(
+            f"takeoffs/{fname}", require_json=True, forbid_final_symlink=True
+        )
+
+    def read_takeoff_profile(
+        self,
+        linked_relative_path: str,
+        *,
+        expected_project_id: str | None = None,
+    ) -> TakeoffProfileSidecar | None:
+        """Read the sidecar ``TakeoffProfileSidecar`` for one workspace project, or None when absent."""
+        norm_expected = self.to_relative_posix(
+            self.resolve_workspace_path(linked_relative_path, require_json=True, forbid_final_symlink=False)
+        )
+        target = self.takeoff_profile_path(norm_expected)
+        if not target.exists():
+            return None
+        try:
+            raw = self._read_regular_file_bounded(
+                target, MAX_TAKEOFF_PROFILE_JSON_BYTES, "profilu przedmiaru"
+            )
+            if len(raw) == 0:
+                return None
+            sidecar = TakeoffProfileSidecar.model_validate_json(raw)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise WorkspaceError("IO_ERROR", "Nie udało się odczytać pliku profilu przedmiaru.") from exc
+        except ValidationError as exc:
+            raise WorkspaceError(
+                "INVALID_TAKEOFF_PROFILE_JSON",
+                "Zapisany plik profilu przedmiaru jest uszkodzony lub niezgodny ze schematem.",
+            ) from exc
+        norm_actual = posixpath.normpath(sidecar.linked_relative_path.strip().replace("\\", "/"))
+        if norm_actual != norm_expected:
+            raise WorkspaceError(
+                "INVALID_TAKEOFF_PROFILE_JSON",
+                "Zapisany plik profilu przedmiaru odwołuje się do innej ścieżki projektu.",
+            )
+        if expected_project_id is not None and sidecar.project_id != expected_project_id:
+            raise WorkspaceConflictError(
+                "PROJECT_ID_MISMATCH",
+                "Zapisany profil przedmiaru dotyczy innego identyfikatora projektu niż otwarta sesja.",
+            )
+        return sidecar
+
+    def write_takeoff_profile(
+        self,
+        linked_relative_path: str,
+        project_id: str,
+        profile: TakeoffProfile,
+        *,
+        updated_at_utc: str | None = None,
+    ) -> tuple[Path, TakeoffProfileSidecar]:
+        """Atomically persist a ``TakeoffProfileSidecar`` inside ``workspace/takeoffs/``."""
+        norm_rel = self.to_relative_posix(
+            self.resolve_workspace_path(linked_relative_path, require_json=True, forbid_final_symlink=False)
+        )
+        sidecar = TakeoffProfileSidecar(
+            schema_version="1.0",
+            project_id=project_id,
+            linked_relative_path=norm_rel,
+            profile=profile,
+            updated_at_utc=updated_at_utc or datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+        payload = (sidecar.model_dump_json(indent=2) + "\n").encode("utf-8")
+        if len(payload) > MAX_TAKEOFF_PROFILE_JSON_BYTES:
+            raise WorkspaceSecurityError(
+                "FILE_TOO_LARGE",
+                f"Plik profilu przedmiaru przekracza limit rozmiaru ({MAX_TAKEOFF_PROFILE_JSON_BYTES} B).",
+            )
+        target = self.takeoff_profile_path(norm_rel)
+        self._ensure_safe_sidecar_dir("takeoffs")
+        _check_no_symlink_escape(self._root, target, forbid_final_symlink=True)
+        _write_atomic(target, payload, "Nie udało się zapisać pliku profilu przedmiaru.")
+        return target, sidecar

@@ -56,7 +56,12 @@ from scan2plan.property_models import (
     _validate_rel_path,
     normalize_search_text,
 )
-from scan2plan.workspace import WorkspaceError, WorkspaceNotFoundError, WorkspaceStore
+from scan2plan.workspace import (
+    _PROJECT_LIST_EXCLUDED_DIRS,
+    WorkspaceError,
+    WorkspaceNotFoundError,
+    WorkspaceStore,
+)
 
 CATALOG_DIR_NAME: str = "catalog"
 CATALOG_DB_FILENAME: str = "scan2plan.sqlite3"
@@ -1834,18 +1839,8 @@ class PropertyCatalogDB:
                             u.updated_at_utc,
                         ),
                     )
-                _reserved_dirs = {
-                    "history",
-                    "snapshots",
-                    "dossiers",
-                    "transcripts",
-                    "catalog",
-                    "documents",
-                    "context",
-                    ".locks",
-                }
                 for lnk in payload.inventory_links:
-                    if lnk.relative_path.split("/", 1)[0].lower() in _reserved_dirs:
+                    if lnk.relative_path.split("/", 1)[0].lower() in _PROJECT_LIST_EXCLUDED_DIRS:
                         raise PropertySecurityError(
                             "RESERVED_DIRECTORY",
                             f"Kopia katalogu zawiera powiązanie do zastrzeżonego katalogu '{lnk.relative_path}'.",

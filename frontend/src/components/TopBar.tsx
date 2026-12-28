@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Building2,
+  Calculator,
   Compass,
   Download,
   FilePlus2,
@@ -36,6 +37,7 @@ interface TopBarProps {
   onOpenCloneState: () => void;
   onOpenDiff: () => void;
   onOpenCatalog: () => void;
+  onOpenTakeoff: () => void;
   onOpenDossier: () => void;
   onOpenExport: () => void;
   onOpenNewProject: () => void;
@@ -57,6 +59,7 @@ export function TopBar({
   onOpenCloneState,
   onOpenDiff,
   onOpenCatalog,
+  onOpenTakeoff,
   onOpenDossier,
   onOpenExport,
   onOpenNewProject,
@@ -229,6 +232,18 @@ export function TopBar({
         >
           <GitCompare className="h-3.5 w-3.5" />
           <span className="hidden xl:inline">Porównaj</span>
+        </Button>
+        <Button
+          variant="graphite"
+          size="sm"
+          data-testid="topbar-takeoff-btn"
+          disabled={!session || busy}
+          onClick={onOpenTakeoff}
+          title="Przedmiar ilościowy (powierzchnie, materiały, rozbiórki, XLSX/CSV/JSON)"
+          aria-label="Przedmiar"
+        >
+          <Calculator className="h-3.5 w-3.5" />
+          <span className="hidden 2xl:inline">Przedmiar</span>
         </Button>
         <Button
           variant="graphite"

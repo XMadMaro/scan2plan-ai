@@ -1,6 +1,6 @@
 # ROADMAP.md – Scan2Plan AI
 
-Aktualny etap: **v0.8 – Property Management** (`ZATWIERDZONY` — ukończono **v0.7.1** oraz **008A–008D**; v0.7 `ZATWIERDZONY`, v0.6 `ZATWIERDZONY`, v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
+Aktualny etap: **v0.9 – Quantity Takeoff** (`REVIEW` — **009A–009C `ZATWIERDZONY`**, **009D `REVIEW`**; v0.8 `ZATWIERDZONY`, v0.7.1 `ZATWIERDZONY`, v0.7 `ZATWIERDZONY`, v0.6 `ZATWIERDZONY`, v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
 
 ## v0.1 – Geometry Core `[UKOŃCZONY – REVIEW]`
 - Python 3.12, Pydantic v2, JSON, Shapely.
@@ -62,7 +62,11 @@ Aktualny etap: **v0.8 – Property Management** (`ZATWIERDZONY` — ukończono *
 - SQLite, budynki, lokale, kartoteki, zdjęcia, dokumenty, historia inwentaryzacji i wyszukiwanie.
 - Kontekst działki i budynku z otwartych, lokalnie zapisywanych danych GUGiK / Geoportal (`ULDK` / `BDOT10k` / ortofotomapa, orientacja północ–południe, status `unverified` – bez kluczy płatnych API).
 
-## v0.9 – Quantity Takeoff
+## v0.9 – Quantity Takeoff `[REVIEW]`
+- **009A `[ZATWIERDZONY]`**: `takeoff_models.py`, `takeoff_engine.py`, `tests/test_takeoff_engine.py`, `tests/test_takeoff_properties.py` (`Hypothesis`), domyślny zapas `0%` + preset `+10/+7/+10/+5/+5/+5%`, `exact_net` + próg KNR, wskaźniki informacyjne `PN-70/B-02365` / `PN-ISO 9836` (2.5D), czysty przedmiar bez cen, re-audyt `ZATWIERDZALNE`.
+- **009B `[ZATWIERDZONY]`**: `takeoff_xlsx_export.py` (5 arkuszy `XLSX` z gardem kompletności + atomowe `CSV` UTF-8 BOM i `JSON`, puste kolumny ręcznych cen `PLN`), `tests/test_takeoff_exports.py`, re-audyt `ZATWIERDZALNE`.
+- **009C `[ZATWIERDZONY]`**: sidecar `takeoffs/` w `workspace.py` + wykluczenie w `property_db.py`, `takeoff_api.py` (`APIRouter`), integracja `api.py` i CLI `takeoff`, testy `test_takeoff_api.py` + `test_cli_takeoff.py`, re-audyt `ZATWIERDZALNE`.
+- **009D `[REVIEW]`**: lazy-loaded `TakeoffDialog.tsx` (`React.lazy`, główny chunk Vite `442.71 kB < 500 kB`), `TopBar.tsx` (`Przedmiar`), `App.tsx`, `types/api.ts`, `lib/api.ts`, `lib/labels.ts`, `TakeoffDialog.test.tsx`, `tsc`/`Vitest`/`vite build`, live UI `12/12 PASS`, re-audyt `ZATWIERDZALNE`.
 - Powierzchnie podłóg, sufitów i ścian netto (po odjęciu otworów).
 - Zestawienia materiałów (tynki, malowanie, płytki, listwy, rozbiórki) i przedmiary XLSX.
 
