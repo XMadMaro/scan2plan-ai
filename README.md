@@ -1,8 +1,8 @@
-# Scan2Plan AI – v0.7 Differential Inventory (baza: v0.4.0 Interactive Editor + v0.5 Audio and AI + v0.6 Automatic Documentation)
+# Scan2Plan AI – v1.0 Business Pilot / v1.2 Android (w REVIEW)
 
-Lokalny (local-first), deterministyczny silnik geometryczny, silnik edycji, inwentaryzacja różnicowa (`archival`/`observed`/`proposed`/`as_built`), generator dokumentacji roboczej (`DOCX`, `XLSX`, foto `PDF`, `ZIP`), lokalny serwer FastAPI oraz interaktywny edytor SVG (React + TypeScript) platformy inwentaryzacji mieszkań **Scan2Plan AI**.
+Lokalny (local-first), deterministyczny silnik geometryczny, silnik edycji, inwentaryzacja różnicowa (`archival`/`observed`/`proposed`/`as_built`), generator dokumentacji roboczej (`DOCX`, `XLSX`, foto `PDF`, `ZIP`), kartoteka SQLite z kontekstem `GUGiK/Geoportal` (`v0.8`), przedmiar ilościowy (`v0.9`), moduł pilotażu (`v1.0`), pomiary mobilne Android bez LiDAR (`v1.2`: `012A–012C ZATWIERDZONY`, `012D REVIEW`), lokalny serwer FastAPI oraz interaktywny edytor SVG (React + TypeScript) platformy inwentaryzacji mieszkań **Scan2Plan AI**.
 
-Przepływ (v0.1–v0.7: **004A–004D** + **005A–005D** + **006A–006D** + **007A–007D**):
+Przepływ (v0.1–v1.2: **004A–010D** + **012A–012D**):
 
 ```text
 archiwalny rzut (PDF / JPG / PNG / DXF) -> import-underlay -> calibrate (2 pkt + cross-check) -> vectorize
@@ -32,7 +32,7 @@ pip install -e ".[web,docs,dev]"
 
 *(Grupa `[docs]` — `python-docx`, `openpyxl` — jest opcjonalna; rdzeń, edytor SVG, foto PDF i testy spoza `[docs]` działają bez niej.)*
 
-Uruchomienie pełnego zestawu testów backendu (**864 testy**: regresja v0.1–v0.4 + propozycje AI 005A + nagrania i Gemini 005B + API 005C + dokumentacja v0.6 006A–006C + inwentaryzacja różnicowa v0.7 007A–007C + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`):
+Uruchomienie pełnego zestawu testów backendu (**964 testy**: regresja v0.1–v1.0 + pomiary mobilne v1.2 `012A–012C` + przypadki brzegowe + `Hypothesis`; testy nagrań wymagają `ffmpeg`):
 
 ```bash
 pytest -v
@@ -172,7 +172,22 @@ python -m scan2plan pilot init --workspace examples --case-id lokal_1 --title "M
 python -m scan2plan pilot report --workspace examples --format pdf -o output/raport_pilotazowy.pdf
 ```
 
-## Ograniczenia (stan po v1.0 `1.0.0` `ZATWIERDZONY`)
+## Pomiary mobilne Android i dalmierz ręczny (etap v1.2: `012A–012C ZATWIERDZONY`, `012D REVIEW`)
+
+Moduł offline przeznaczony pod telefony bez LiDAR (**Samsung Galaxy A51 5G** z opcjonalnym ARCore oraz **Redmi Note 15**) i dalmierze laserowe bez Bluetooth (np. **Parkside**): sztywne składanie `SE(2)` wielu pomieszczeń (z obsługą triangulacji kątów nie-90°, orientacji CW↔CCW oraz materializacją otworów drzwi/okien z telefonu, bez zgadywania grubości ściany, wysokości ani parapetu), aplikacja Android (`v3.6`) z interaktywnym szkicem 2D, **ARCore `1.54.0` 3D wireframe punkt-po-punkcie + opcjonalnym pomiarem sufitu `↑`**, blokadą płaszczyzny podłogi (`±8 cm`) i strażnikiem orientacji we wnękach, **szybką korektą długości ściany AR + `Cofnij` + `Przepisz na dalmierz Parkside` (z pustymi polami)**, **szkicem 2D palcem punkt-po-punkcie (`3–40` rogów)** pod Parkside, szybkimi otworami (`+ Drzwi`/`+ Okno`), miniaturami zdjęć i lokalnymi notatkami głosowymi `.m4a` (zero uprawnień `INTERNET`), weryfikacja paczek `.s2p-capture.zip` przenoszonych ręcznie przez USB lub Dysk Google (strumieniowe CRC-32, Zip Slip/Bomb, SHA-256, automatyczny strip EXIF/GPS ze zdjęć), opcjonalne dekodery ramek BLE (`generic_ascii`, `leica_disto_float32_le`, `bosch_mt_float32_le` — bez wymyślonego protokołu Parkside) oraz lazy-loaded okno **„Import z Androida / łączenie pokoi”** w kreatorze **„Nowy projekt”**. Punkty z ARCore są zawsze oznaczane jako `ARCORE` + `unverified`.
+
+```bash
+python -m scan2plan capture stitch bundle.json --output stitched.json
+python -m scan2plan capture validate-bundle paczka.s2p-capture.zip
+python -m scan2plan capture import paczka.s2p-capture.zip --workspace examples --target lokal_android.json
+python -m scan2plan capture parse-ble --profile generic_ascii --text "2850 mm"
+
+# Aplikacja Android (offline, bez uprawnień INTERNET; APK debug: android/app/build/outputs/apk/debug/app-debug.apk)
+JAVA_HOME=/opt/android-studio/jbr ANDROID_HOME="$HOME/Android/Sdk" ./android/gradlew -p android testDebugUnitTest assembleDebug --no-daemon
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+## Ograniczenia (stan po v1.0 `1.0.0` `ZATWIERDZONY`, v1.2 `012A–012C ZATWIERDZONY`, `012D REVIEW`)
 - Etapy **v0.4 (`0.4.0`, `004A–004D`)**, **v0.5 (`005A–005D`)**, **v0.6 (`006A–006D`)**, **v0.7 (`007A–007D`)**, **v0.8 (`0.8.0`, `008A–008D`)** i **v0.9 (`0.9.0`, `009A–009D`)** są ukończone i zatwierdzone. Kreator nie dodaje ścian fizycznych ani otworów (robi się to w edytorze po utworzeniu projektu). Format `HEIC`/`HEIF` nie jest obsługiwany (konwertuj do JPG/PNG/WEBP).
 - Elementy odrysowane z podkładu mają zawsze stan `archival` i status `unverified`; kreator nie nadaje statusu `approved`.
 - Serwer jest przeznaczony wyłącznie do pracy lokalnej (`127.0.0.1` / `localhost` / `::1`) — bez warstwy autoryzacji nie należy wystawiać go bezpośrednio na publiczny internet.

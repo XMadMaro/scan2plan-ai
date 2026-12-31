@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   Ruler,
+  Smartphone,
   Square,
   Trash2,
   Undo2,
@@ -74,6 +75,7 @@ interface NewProjectWizardProps {
   onOpenChange: (open: boolean) => void;
   hasUnsavedSession: boolean;
   onProjectCreated: (session: SessionResponse | null, relativePath: string) => void;
+  onOpenCaptureImport?: () => void;
 }
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -675,6 +677,7 @@ export function NewProjectWizard({
   onOpenChange,
   hasUnsavedSession,
   onProjectCreated,
+  onOpenCaptureImport,
 }: NewProjectWizardProps) {
   const [mode, setMode] = React.useState<WizardMode>("rectangle");
   const [projectId, setProjectId] = React.useState("PRJ-001");
@@ -1419,6 +1422,17 @@ export function NewProjectWizard({
                 {label}
               </button>
             ))}
+            {onOpenCaptureImport && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onOpenCaptureImport()}
+                className="inline-flex items-center gap-1.5 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                Import z Androida / łączenie pokoi
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px]">

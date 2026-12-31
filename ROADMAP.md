@@ -1,6 +1,6 @@
 # ROADMAP.md – Scan2Plan AI
 
-Aktualny etap: **v1.0 – Business Pilot** (`ZATWIERDZONY` — `1.0.0`, `010A–010D ZATWIERDZONY`; v0.9 `0.9.0` `ZATWIERDZONY`, v0.8 `0.8.0` `ZATWIERDZONY`, v0.7.1 `ZATWIERDZONY`, v0.7 `ZATWIERDZONY`, v0.6 `ZATWIERDZONY`, v0.5 `ZATWIERDZONY`, v0.4 `0.4.0` `ZATWIERDZONY`).
+Aktualny etap: **v1.2 – Android and non-LiDAR devices** (`012A–012C ZATWIERDZONY`, `012D REVIEW` — APK zbudowany, test na fizycznym Redmi Note 15 po stronie użytkownika; bazowe `v1.0` `1.0.0`, `v0.9` `0.9.0`, `v0.8` `0.8.0`, `v0.7.1`, `v0.7`, `v0.6`, `v0.5`, `v0.4` `0.4.0` `ZATWIERDZONY`).
 
 ## v0.1 – Geometry Core `[UKOŃCZONY – REVIEW]`
 - Python 3.12, Pydantic v2, JSON, Shapely.
@@ -81,8 +81,11 @@ Aktualny etap: **v1.0 – Business Pilot** (`ZATWIERDZONY` — `1.0.0`, `010A–
 ## v1.1 – Apple RoomPlan
 - SwiftUI, LiDAR, RoomPlan, ARKit, import skanu z pomiarami kontrolnymi.
 
-## v1.2 – Android and non-LiDAR devices
-- Kotlin, CameraX, ARCore, wskazywanie narożników, łączenie pomieszczeń, dalmierze Bluetooth.
+## v1.2 – Android and non-LiDAR devices `[012A–012C ZATWIERDZONY, 012D REVIEW]`
+- **012A `[ZATWIERDZONY]`**: `mobile_capture_models.py` (ścisłe modele zagnieżdżone bez `NaN`/`Inf`/`bool`, `check_tolerance_m <= 0.1`), `room_stitching.py` (sztywne `SE(2)` z obsługą CW↔CCW i niejednakowych krawędzi, bez zgadywania `wall_thickness_m` i bez auto-naprawy pętli, `arcore_corners` → `ARCORE`/`UNVERIFIED`), `ble_rangefinder.py` (zakotwiczony `generic_ascii`, `float32 LE`, bez zgadywania protokołu Parkside), testy + `Hypothesis`.
+- **012B `[ZATWIERDZONY]`**: `capture_io.py` (`.s2p-capture.zip`, strumieniowy CRC-32 bez `testzip()`, Zip Slip/symlink/Zip Bomb/szyfrowany ZIP, SHA-256, `sanitize_photo_bytes()` strip EXIF/GPS, backup + rollback z `post_commit_hook`), `capture_api.py` (`/api/captures`), integracja `api.py`/`cli.py` (`scan2plan capture`), testy API/bezpieczeństwa/CLI.
+- **012C `[ZATWIERDZONY]`**: lazy-loaded `CaptureImportDialog.tsx` (`27.37 kB`, główny chunk `449.75 kB < 500 kB`) z `NewProjectWizard` (bez zmian w `TopBar`), tryb `.s2p-capture.zip`/`.json` (USB/ręczny Dysk Google, offline) oraz ręczne łączenie pokoi Parkside (bez BT), live UI `6/6 PASS`, re-audyt runda 2 `ZATWIERDZALNE`.
+- **012D `[REVIEW]`**: natywna aplikacja Android (`android/`, **v3.6**: Kotlin + Jetpack Compose + CameraX + opcjonalny ARCore `1.54.0` 3D wireframe z blokadą płaszczyzny podłogi `±8 cm`, strażnikiem orientacji we wnękach, pomiarem sufitu `↑` pod **Samsung Galaxy A51 5G** + szybka korekta ściany AR / `Cofnij` / `Przepisz na dalmierz Parkside` z pustymi polami i `arHeightHint` + szkic 2D palcem `3–40` pkt pod **Redmi Note 15** / **Parkside**, zero `INTERNET`, `RECORD_AUDIO` offline `.m4a`, trwały zapis `draft_v1.json` przez overlay `Box`, `app-debug.apk` `21M`, `31/31` testów JVM, parzystość `Kotlin → Python`, re-audyt v3.6 runda 2 `ZATWIERDZALNE`, APK zaktualizowany na Dysku Google).
 
 ## v2.0 – Experimental Video Reconstruction
 - OpenCV, Open3D, COLMAP (SfM / Visual SLAM / estymacja głębi z MP4) – moduł badawczo-rozwojowy.

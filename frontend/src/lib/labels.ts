@@ -1,6 +1,8 @@
 import type {
   ApartmentState,
+  BleProfileName,
   CaptureMethod,
+  CaptureRoomMode,
   CeilingFinishKind,
   ChangeEventKind,
   ChangeKind,
@@ -499,3 +501,21 @@ export const FEEDBACK_SEVERITY_LABELS: Record<FeedbackSeverity, string> = {
   LOW: "Niskie",
   PRAISE: "Pozytywne",
 };
+
+export const CAPTURE_ROOM_MODE_LABELS: Record<CaptureRoomMode, string> = {
+  rectangle: "Prostokąt (dalmierz ręczny)",
+  triangulation: "Triangulacja (boki + przekątne)",
+  arcore_corners: "ARCore (opcjonalne narożniki)",
+};
+
+export const BLE_PROFILE_LABELS: Record<BleProfileName, string> = {
+  generic_ascii: "Ogólny tekst ASCII (m / cm / mm)",
+  leica_disto_float32_le: "Float32 LE (format Leica DISTO)",
+  bosch_mt_float32_le: "Float32 LE (format Bosch MT)",
+};
+
+export const CAPTURE_PARKSIDE_NOTE_PL =
+  "Standardowe dalmierze Parkside (seria PLEM/PLEMM/PLEMP) nie posiadają Bluetooth — użyj zakładki ręcznego wpisywania wymiarów.";
+
+export const CAPTURE_TRANSFER_NOTE_PL =
+  "Przesyłaj paczkę .s2p-capture.zip z telefonu (np. Redmi Note 15) przez kabel USB lub ręcznie przez Dysk Google. Aplikacja działa w pełni offline i nie łączy się z chmurą.";

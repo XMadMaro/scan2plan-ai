@@ -34,6 +34,9 @@ const LazyDossierDialog = React.lazy(() =>
 const LazyNewProjectWizard = React.lazy(() =>
   import("@/components/NewProjectWizard").then((m) => ({ default: m.NewProjectWizard })),
 );
+const LazyCaptureImportDialog = React.lazy(() =>
+  import("@/components/CaptureImportDialog").then((m) => ({ default: m.CaptureImportDialog })),
+);
 import { ApiError, scan2planApi, triggerBlobDownload } from "@/lib/api";
 import type {
   CloneStateRequest,
@@ -118,6 +121,7 @@ export function App() {
   const [saveAsOpen, setSaveAsOpen] = React.useState(false);
   const [conflictOpen, setConflictOpen] = React.useState(false);
   const [wizardOpen, setWizardOpen] = React.useState(false);
+  const [captureOpen, setCaptureOpen] = React.useState(false);
   const [pendingSwitchPath, setPendingSwitchPath] = React.useState<string | null>(null);
   const [aiBatch, setAiBatch] = React.useState<EvaluatedProposalBatch | null>(null);
   const [aiBatchMeta, setAiBatchMeta] = React.useState<{
@@ -1239,6 +1243,10 @@ export function App() {
               open={wizardOpen}
               onOpenChange={setWizardOpen}
               hasUnsavedSession={Boolean(session?.summary.is_dirty)}
+              onOpenCaptureImport={() => {
+                setWizardOpen(false);
+                setCaptureOpen(true);
+              }}
               onProjectCreated={(createdSession, relativePath) => {
                 if (busyRef.current || dossierBusyRef.current) return;
                 const prevSessionId = sessionIdRef.current;
@@ -1278,6 +1286,53 @@ export function App() {
                     }
                   })();
                 }
+                void loadProjects({ silentError: true });
+              }}
+            />
+          </React.Suspense>
+        </LazyErrorBoundary>
+      )}
+
+      {captureOpen && (
+        <LazyErrorBoundary title="Import z Androida" onClose={() => setCaptureOpen(false)}>
+          <React.Suspense fallback={null}>
+            <LazyCaptureImportDialog
+              open={captureOpen}
+              onOpenChange={setCaptureOpen}
+              hasUnsavedSession={Boolean(session?.summary.is_dirty)}
+              onImported={(createdSession, relativePath) => {
+                if (busyRef.current || dossierBusyRef.current) {
+                  void scan2planApi.closeSession(createdSession.session_id).catch(() => {});
+                  void loadProjects({ silentError: true });
+                  setNotice({
+                    kind: "error",
+                    message: `Zapisano projekt „${relativePath}”, ale trwa inna operacja. Otwórz go ręcznie po jej zakończeniu.`,
+                  });
+                  return;
+                }
+                const prevSessionId = sessionIdRef.current;
+                if (prevSessionId && prevSessionId !== createdSession.session_id) {
+                  void scan2planApi.closeSession(prevSessionId).catch(() => {});
+                }
+                sessionIdRef.current = createdSession.session_id;
+                setSession(createdSession);
+                setDossierOpen(false);
+                setTakeoffOpen(false);
+                setChangeLog(null);
+                setChangeLogPersisted(false);
+                setSelected(null);
+                setPreview(null);
+                setPendingOp(null);
+                setPickingAnchorSegment(null);
+                setPickedAnchorVertexId(null);
+                clearAiState();
+                setBottomTab("validation");
+                setRightOpen(true);
+                void loadChangeLog(createdSession.session_id);
+                setNotice({
+                  kind: "success",
+                  message: `Zaimportowano i otwarto projekt „${relativePath}”.`,
+                });
                 void loadProjects({ silentError: true });
               }}
             />

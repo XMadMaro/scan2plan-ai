@@ -1746,6 +1746,35 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep.add_argument("--output", "-o", required=True)
     p_rep.set_defaults(func=_cmd_pilot)
 
+    # ---- v1.2 Android / non-LiDAR Capture CLI (`capture`) ----
+    cap_parser = subparsers.add_parser(
+        "capture",
+        help="Łączenie wielu pokoi SE(2), walidacja/import paczek .s2p-capture.zip i dekodery BLE (v1.2).",
+    )
+    cap_sub = cap_parser.add_subparsers(dest="capture_action", required=True)
+
+    c_stitch = cap_sub.add_parser("stitch", help="Złóż wiele pokoi z pliku MobileCaptureBundle JSON.")
+    c_stitch.add_argument("input_file")
+    c_stitch.add_argument("--output", "-o", default=None)
+    c_stitch.set_defaults(func=_cmd_capture)
+
+    c_val = cap_sub.add_parser("validate-bundle", help="Zweryfikuj paczkę .s2p-capture.zip (SHA-256, Zip Slip/Bomb, EXIF).")
+    c_val.add_argument("bundle_zip")
+    c_val.set_defaults(func=_cmd_capture)
+
+    c_imp = cap_sub.add_parser("import", help="Zaimportuj paczkę .s2p-capture.zip lub JSON do katalogu roboczego.")
+    c_imp.add_argument("input_file")
+    c_imp.add_argument("--workspace", required=True)
+    c_imp.add_argument("--target", required=True, help="Docelowa ścieżka JSON w workspace.")
+    c_imp.add_argument("--overwrite", action="store_true")
+    c_imp.set_defaults(func=_cmd_capture)
+
+    c_ble = cap_sub.add_parser("parse-ble", help="Zdekoduj pojedynczą ramkę BLE (hex lub ASCII).")
+    c_ble.add_argument("--profile", choices=("generic_ascii", "leica_disto_float32_le", "bosch_mt_float32_le"), default="generic_ascii")
+    c_ble.add_argument("--hex", dest="frame_hex", default=None)
+    c_ble.add_argument("--text", dest="text_ascii", default=None)
+    c_ble.set_defaults(func=_cmd_capture)
+
     return parser
 
 
@@ -2441,6 +2470,116 @@ def _cmd_pilot(args: argparse.Namespace) -> int:
         return 1
     except (DocsDependencyError, PilotError, OSError, ValidationError, ValueError, WorkspaceError) as exc:
         print(f"BŁĄD pilotażu: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_capture(args: argparse.Namespace) -> int:
+    from scan2plan.ble_rangefinder import decode_ble_frame
+    from scan2plan.capture_io import (
+        MAX_CAPTURE_JSON_BYTES,
+        MAX_CAPTURE_ZIP_COMPRESSED_BYTES,
+        ParsedCaptureBundle,
+        import_capture_into_workspace,
+        read_and_verify_capture_zip,
+    )
+    from scan2plan.mobile_capture_models import MobileCaptureBundle, MobileCaptureError
+    from scan2plan.room_stitching import stitch_capture_bundle
+    from scan2plan.workspace import _write_atomic
+
+    def _read_bounded_file(path: Path, max_bytes: int, label: str) -> bytes:
+        size = path.stat().st_size
+        if size > max_bytes:
+            raise MobileCaptureError(
+                f"Plik {label} przekracza limit rozmiaru ({size} B > {max_bytes} B)."
+            )
+        return path.read_bytes()
+
+    try:
+        action = args.capture_action
+        if action == "stitch":
+            raw_json = _read_bounded_file(Path(args.input_file), MAX_CAPTURE_JSON_BYTES, "capture JSON")
+            bundle = MobileCaptureBundle.model_validate_json(raw_json)
+            apt, diag, report = stitch_capture_bundle(bundle)
+            out_obj = {
+                "apartment": json.loads(apt.model_dump_json()),
+                "diagnostics": json.loads(diag.model_dump_json()),
+                "validation": json.loads(report.model_dump_json()),
+            }
+            payload = json.dumps(out_obj, indent=2, ensure_ascii=False) + "\n"
+            if args.output:
+                out_path = Path(args.output)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                _write_atomic(out_path, payload.encode("utf-8"), "Nie udało się zapisać złożonego modelu.")
+                print(f"OK: Zapisano złożony model: {args.output}")
+            else:
+                print(payload, end="")
+            return 0 if report.is_valid else 1
+
+        if action == "validate-bundle":
+            raw_zip = _read_bounded_file(
+                Path(args.bundle_zip), MAX_CAPTURE_ZIP_COMPRESSED_BYTES, "paczki ZIP"
+            )
+            parsed = read_and_verify_capture_zip(raw_zip)
+            apt, diag, report = stitch_capture_bundle(parsed.bundle)
+            print(
+                json.dumps(
+                    {
+                        "valid": report.is_valid,
+                        "project_id": apt.project_id,
+                        "room_count": len(apt.rooms),
+                        "photo_count": len(parsed.bundle.photos),
+                        "recording_count": len(parsed.bundle.recordings),
+                        "exif_stripped_count": len(parsed.exif_stripped_paths),
+                        "warnings_pl": list(diag.warnings_pl),
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+            return 0 if report.is_valid else 1
+
+        if action == "import":
+            in_path = Path(args.input_file)
+            if in_path.suffix.lower() == ".zip":
+                raw_zip = _read_bounded_file(in_path, MAX_CAPTURE_ZIP_COMPRESSED_BYTES, "paczki ZIP")
+                parsed = read_and_verify_capture_zip(raw_zip)
+            else:
+                raw_json = _read_bounded_file(in_path, MAX_CAPTURE_JSON_BYTES, "capture JSON")
+                bundle = MobileCaptureBundle.model_validate_json(raw_json)
+                parsed = ParsedCaptureBundle(
+                    bundle=bundle,
+                    photos_bytes={},
+                    photo_dims={},
+                    recordings_bytes={},
+                    exif_stripped_paths=(),
+                    manifest=None,
+                )
+            store = WorkspaceStore(Path(args.workspace))
+            res = import_capture_into_workspace(
+                parsed, store, args.target, allow_overwrite=args.overwrite
+            )
+            print(
+                f"OK: Zaimportowano '{res.relative_path}' "
+                f"(pokoje={len(res.apartment.rooms)}, zdjęcia={res.imported_photos}, "
+                f"EXIF usunięty={res.exif_stripped_count})."
+            )
+            return 0
+
+        if action == "parse-ble":
+            if args.frame_hex is not None:
+                raw = bytes.fromhex(args.frame_hex.strip().replace(" ", ""))
+            elif args.text_ascii is not None:
+                raw = args.text_ascii.encode("ascii")
+            else:
+                raise MobileCaptureError("Podaj --hex lub --text.")
+            reading = decode_ble_frame(raw, args.profile)
+            print(reading.model_dump_json(indent=2))
+            return 0
+
+        print(f"BŁĄD capture: nieznana akcja '{action}'.", file=sys.stderr)
+        return 1
+    except (MobileCaptureError, OSError, ValidationError, ValueError, WorkspaceError) as exc:
+        print(f"BŁĄD capture: {exc}", file=sys.stderr)
         return 1
 
 

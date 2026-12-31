@@ -43,3 +43,12 @@ frontend/*.tsbuildinfo
 .env
 .env.*
 !.env.example
+
+# Android (v1.2 – TASK 012D)
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab

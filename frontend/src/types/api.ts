@@ -2355,3 +2355,184 @@ export interface PilotExportRequest {
   format: PilotExportFormat;
   case_ids?: string[] | null;
 }
+
+// ---------------------------------------------------------------------------
+// Android / Non-LiDAR Capture Bundle Import & SE(2) Stitching (v1.2 – TASK 012C)
+// ---------------------------------------------------------------------------
+
+export type CapturePlatform = "android" | "desktop_manual" | "other";
+export type CaptureRoomMode = "rectangle" | "triangulation" | "arcore_corners";
+export type BleProfileName = "generic_ascii" | "leica_disto_float32_le" | "bosch_mt_float32_le";
+
+export interface BleProfileInfo {
+  id: BleProfileName;
+  label_pl: string;
+  notes_pl: string;
+}
+
+export interface BleProfilesResponse {
+  profiles: BleProfileInfo[];
+  parkside_note_pl: string;
+}
+
+export interface BleParseRequest {
+  profile: BleProfileName;
+  frame_hex?: string | null;
+  text_ascii?: string | null;
+}
+
+export interface BleRangefinderReading {
+  profile: BleProfileName;
+  distance_m: number;
+  unit_detected: "m" | "cm" | "mm";
+  raw_hex: string;
+  warnings_pl: string[];
+}
+
+export interface DeviceMetadata {
+  platform: CapturePlatform;
+  device_model?: string | null;
+  app_version?: string | null;
+  arcore_available?: boolean | null;
+  has_lidar?: boolean;
+  rangefinder_model?: string | null;
+  rangefinder_has_bluetooth?: boolean;
+}
+
+export interface DiagonalMeasurementInput {
+  from_vertex_index: number;
+  to_vertex_index: number;
+  length_m: number;
+}
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface CapturedOpeningInput {
+  opening_id: string;
+  opening_type?: OpeningType;
+  segment_index: number;
+  distance_from_start_m: number;
+  width_m: number;
+  height_m?: number | null;
+  sill_height_m?: number | null;
+  note?: string | null;
+}
+
+export interface CapturedRoomInput {
+  room_id: string;
+  room_name: string;
+  mode: CaptureRoomMode;
+  width_m?: number | null;
+  length_m?: number | null;
+  side_lengths_m?: number[];
+  diagonals?: DiagonalMeasurementInput[];
+  triangle_orientations?: number[] | null;
+  check_tolerance_m?: number;
+  corners_m?: Point2D[];
+  height_m?: number | null;
+  source?: MeasurementSource;
+  openings?: CapturedOpeningInput[];
+  note?: string | null;
+}
+
+export interface RoomStitchLink {
+  link_id: string;
+  from_room_id: string;
+  from_segment_index: number;
+  to_room_id: string;
+  to_segment_index: number;
+  offset_along_m?: number;
+  wall_thickness_m?: number | null;
+  alignment?: "collinear_opposite";
+  note?: string | null;
+}
+
+export interface CapturedPhotoRef {
+  archive_path: string;
+  sha256: string;
+  element_kind?: PhotoElementKind;
+  element_id?: string | null;
+  caption?: string | null;
+}
+
+export interface CapturedRecordingRef {
+  archive_path: string;
+  sha256: string;
+  note?: string | null;
+}
+
+export interface MobileCaptureBundle {
+  schema_version?: "1.0";
+  project_id: string;
+  apartment_name?: string;
+  device?: DeviceMetadata;
+  rooms: CapturedRoomInput[];
+  stitch_links?: RoomStitchLink[];
+  control_measurements?: unknown[];
+  photos?: CapturedPhotoRef[];
+  recordings?: CapturedRecordingRef[];
+  notes?: string | null;
+}
+
+export interface LoopClosureDiagnostic {
+  link_id: string;
+  from_room_id: string;
+  to_room_id: string;
+  position_error_mm: number;
+  angle_error_deg: number;
+}
+
+export interface RoomStitchSummary {
+  room_id: string;
+  room_name: string;
+  mode: string;
+  source: MeasurementSource;
+  status: VerificationStatus;
+  vertex_count: number;
+  translation_m: Point2D;
+  rotation_deg: number;
+  disconnected: boolean;
+  convexity_unverified: boolean;
+  max_diagonal_discrepancy_m: number | null;
+}
+
+export interface StitchDiagnostics {
+  rooms: RoomStitchSummary[];
+  loop_closures: LoopClosureDiagnostic[];
+  disconnected_room_ids: string[];
+  control_measurement_count: number;
+  warnings_pl: string[];
+}
+
+export interface CapturePreviewRequest {
+  format: "json" | "zip_base64";
+  bundle?: MobileCaptureBundle | null;
+  content_base64?: string | null;
+}
+
+export interface CaptureImportRequest extends CapturePreviewRequest {
+  target_relative_path: string;
+  allow_overwrite?: boolean;
+}
+
+export interface CapturePreviewResponse {
+  scene: SceneDTO;
+  diagnostics: StitchDiagnostics;
+  validation: ValidationReport;
+  photo_count: number;
+  recording_count: number;
+  exif_stripped_count: number;
+}
+
+export interface CaptureImportResponse {
+  relative_path: string;
+  session: SessionResponse;
+  diagnostics: StitchDiagnostics;
+  validation: ValidationReport;
+  imported_photos: number;
+  imported_recordings: number;
+  exif_stripped_count: number;
+}

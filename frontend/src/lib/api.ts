@@ -9,6 +9,13 @@ import type {
   BuildingUpdate,
   CalibrateUnderlayRequest,
   CalibrateUnderlayResponse,
+  BleParseRequest,
+  BleProfilesResponse,
+  BleRangefinderReading,
+  CaptureImportRequest,
+  CaptureImportResponse,
+  CapturePreviewRequest,
+  CapturePreviewResponse,
   CatalogBackupPayload,
   CatalogDeleteResponse,
   CatalogStats,
@@ -754,6 +761,28 @@ export const scan2planApi = {
       body,
       `pilot_${caseId}.${body.format}`,
     ),
+
+  getBleProfiles: (signal?: AbortSignal) =>
+    requestJson<BleProfilesResponse>("/api/captures/ble-profiles", { signal }),
+
+  parseBleFrame: (body: BleParseRequest) =>
+    requestJson<BleRangefinderReading>("/api/captures/parse-ble", {
+      method: "POST",
+      body,
+    }),
+
+  previewCapture: (body: CapturePreviewRequest, signal?: AbortSignal) =>
+    requestJson<CapturePreviewResponse>("/api/captures/preview", {
+      method: "POST",
+      body,
+      signal,
+    }),
+
+  importCapture: (body: CaptureImportRequest) =>
+    requestJson<CaptureImportResponse>("/api/captures/import", {
+      method: "POST",
+      body,
+    }),
 };
 
 export function fileToBase64(file: File): Promise<string> {
@@ -769,6 +798,7 @@ export function fileToBase64(file: File): Promise<string> {
       resolve(result.slice(idx + 1));
     };
     reader.onerror = () => reject(new Error("Nie udało się odczytać wybranego pliku."));
+    reader.onabort = () => reject(new Error("Przerwano odczyt wybranego pliku."));
     reader.readAsDataURL(file);
   });
 }

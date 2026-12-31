@@ -149,6 +149,8 @@ from scan2plan.property_models import (
 from scan2plan.photo_pdf_export import PhotoPdfError, PhotoPdfVerificationError
 from scan2plan.scene import SceneDTO
 from scan2plan.svg_export import SvgVerificationError, export_svg
+from scan2plan.capture_api import create_capture_router
+from scan2plan.mobile_capture_models import MobileCaptureError
 from scan2plan.pilot_api import create_pilot_router
 from scan2plan.pilot_export import PilotExportVerificationError
 from scan2plan.pilot_models import PilotError
@@ -1444,6 +1446,10 @@ def create_app(
             ),
         )
 
+    @app.exception_handler(MobileCaptureError)
+    async def _handle_capture_error(_request: Request, exc: MobileCaptureError) -> JSONResponse:
+        return _error_json(422, "CAPTURE_ERROR", _sanitize_error_message(str(exc), store.root))
+
     @app.exception_handler(DiffDocxVerificationError)
     async def _handle_diff_docx_verify(_request: Request, exc: DiffDocxVerificationError) -> JSONResponse:
         return _error_json(
@@ -2394,6 +2400,18 @@ def create_app(
             store=store,
             lock=lock,
             sanitize_download_stem=_sanitize_download_stem,
+        )
+    )
+
+    # Android / non-LiDAR capture bundle import, multi-room stitching & BLE decoders (v1.2 – TASK 012B)
+    app.include_router(
+        create_capture_router(
+            store=store,
+            lock=lock,
+            decode_base64_upload=_decode_base64_upload,
+            ensure_session_capacity=_ensure_session_capacity,
+            register_session=_register_session,
+            build_session_response=_build_session_response,
         )
     )
 
